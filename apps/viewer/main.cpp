@@ -147,13 +147,13 @@ constexpr int kWorldH = kMapH * kCellPx;
 constexpr int kCityCellPx = 6;
 
 // Build-mode tool ring: the placeable construction commands, in toolbar
-// order. The drag-built ones (Road/Wall/Plaza/Clear Area) place one cell per
+// order. The drag-built ones (Road/Wall/Tower/Plaza/Clear Area) place one cell per
 // click, which is what the engine's handler does for each cell of a drag.
 // Forum and Workshop place the grade / goods chosen with CycleVariant (V,
 // gamepad right shoulder, or tapping the selected button again).
 constexpr systems::construction::CommandId kBuildTools[] = {
     systems::construction::CommandId::Road,      systems::construction::CommandId::Wall,
-    systems::construction::CommandId::Plaza,     systems::construction::CommandId::ClearArea,
+    systems::construction::CommandId::Tower,     systems::construction::CommandId::Plaza,     systems::construction::CommandId::ClearArea,
     systems::construction::CommandId::Forum,     systems::construction::CommandId::Workshop,
     systems::construction::CommandId::Housing,   systems::construction::CommandId::Well,
     systems::construction::CommandId::Fountain,  systems::construction::CommandId::ReservoirPipe,
@@ -940,6 +940,7 @@ int main(int argc, char** argv) {
             case construction::CommandId::Road: placed = construction::place_road(state.city, drag, x, y); break;
             case construction::CommandId::ReservoirPipe: placed = construction::place_pipe(state.city, drag, x, y); break;
             case construction::CommandId::Wall: placed = construction::place_wall(state.city, drag, x, y); break;
+            case construction::CommandId::Tower: placed = construction::place_tower(state.city, x, y); break;
             case construction::CommandId::Plaza: placed = construction::place_plaza(state.city, x, y); break;
             case construction::CommandId::ClearArea: placed = construction::clear_area(state, sim.random, x, y); break;
             case construction::CommandId::Forum: placed = construction::place_forum(state, forum_grade, x, y); break;
