@@ -4061,6 +4061,50 @@ void test_province_armies() {
         CHECK(st->empire.cells[10 * 40 + 11] == 0x7A && r[0x1E] == 0x10 && (r[0x17] & 8));
     }
 
+    // 0x26A8F's jump table (findings section 52): 7 has no class, 8 (roads) is 0x20 and 9 (highways) 0x40.
+    CHECK(actors::blocked_class(1) == 0 && actors::blocked_class(2) == 1 && actors::blocked_class(4) == 4);
+    CHECK(actors::blocked_class(6) == 0x10 && actors::blocked_class(7) == 0 && actors::blocked_class(8) == 0x20);
+    CHECK(actors::blocked_class(9) == 0x40 && actors::blocked_class(10) == 0);
+
+    // What an army does at a wall, a road, a highway and a gate across its way, with the draws that let it.
+    {
+        struct Case {
+            uint8_t tile;
+            int low7;
+            uint8_t blocked_class;
+            uint8_t after;
+            int messages;
+        };
+        const Case cases[] = {
+            {0x42, 0x0C, 0x04, 0x1D, 0},  // a wall piece: wrecked at 0x0B-0x0D
+            {0x42, 0x10, 0x04, 0x42, 0},  // ... and only then
+            {0x36, 0x16, 0x20, 0x1D, 1},  // a road: wrecked at 0x15-0x1F, "approaching your roads" at 0x15-0x18
+            {0x36, 0x1C, 0x20, 0x1D, 0},
+            {0x6D, 0x1C, 0x40, 0x1D, 1},  // a highway: wrecked at 0x19-0x1F with "approaching your highway"
+            {0x6D, 0x16, 0x40, 0x6D, 0},
+            {0x44, 0x16, 0x00, 0x44, 0},  // a gate: class 7, which nothing wrecks
+            {0x63, 0x21, 0x02, 0x1D, 0},  // a tower on a wall: only at 0x21
+        };
+        for (const Case& k : cases) {
+            auto st = fresh();
+            st->empire.cells[10 * 40 + 11] = k.tile;
+            const int a = actors::spawn(*st, province::kArmyType, 10, 10);
+            auto& r = st->objects[static_cast<size_t>(a)].raw;
+            r[0x31] = province::kMarch;
+            r[0x12] = 12;
+            r[0x13] = 10;
+            rnd.walk = 5;
+            rnd.low7 = k.low7;
+            int posted = 0;
+            province::Hooks hooks;
+            hooks.message = [&](const messages::Message&) { ++posted; };
+            province::update_actor(*st, rnd, 1, a, &hooks);
+            CHECK(r[0x1E] == k.blocked_class && (r[0x17] & 8));
+            CHECK(st->empire.cells[10 * 40 + 11] == k.after);
+            CHECK(posted == k.messages);
+        }
+    }
+
     // A patrolling Cohort sees an army within 64 px, attacks, and meets it.
     {
         auto st = fresh();
@@ -7784,6 +7828,11 @@ void test_viewer_ghost() {
           vw::ghost_seed(C::Forum, 3, 0).rise == 0);
     CHECK(vw::ghost_seed(C::Workshop, 0, 0).tile == 0x18 && vw::ghost_seed(C::Workshop, 0, 3).tile == 0x18 &&
           vw::ghost_seed(C::Workshop, 0, 4).tile == 0x28 && vw::ghost_seed(C::Workshop, 0, 7).rise == 2);
+
+    // 1F6F:159F's own frames: the arrow in command mode; in scroll mode by the Cohort order's stage DS:0x6CA8.
+    CHECK(vw::original_pointer_frame(false, 0) == 0 && vw::original_pointer_frame(false, 2) == 0);
+    CHECK(vw::original_pointer_frame(true, 0) == 1 && vw::original_pointer_frame(true, 1) == 0x2E &&
+          vw::original_pointer_frame(true, 2) == 0x2F && vw::original_pointer_frame(true, 3) == 0);
 
     // A frame is drawn with its top left at the point, index 0 clear, each pixel `zoom` times as large.
     gaius::formats::PL8Frame frame;

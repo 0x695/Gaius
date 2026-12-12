@@ -2570,24 +2570,15 @@ int main(int argc, char** argv) {
                 return;
             }
             if (message_visible() && message_box().contains(lx, ly)) {
-                // 0x0F982: a message with a place takes the view there (its
-                // cell less 10 and 5), and the message goes.
-                const systems::messages::Message m = sim.messages.current;
-                if (m.place != systems::messages::Place::None) {
-                    sim.messages.timer = 0;
-                    if (m.place == systems::messages::Place::City) {
-                        screen = Screen::City;
-                        cam.x = (m.x - 10) * city_cell_px;
-                        cam.y = (m.y - 5) * city_cell_px;
-                        cam.clamp();
-                    } else {
-                        screen = Screen::Province;
-                        pcam.x = (m.x - 10) * render::kProvincePx;
-                        pcam.y = (m.y - 5) * render::kProvincePx;
-                        pcam.clamp();
-                        province_image_dirty = true;
-                    }
-                }
+                // 0x0F93A, the left button's release over the box (x < 256, y < 48): the message goes on the next
+                // frame (DS:0x6C7A = 1) and forgets its place (DS:0x6C72 = 0). Going there is the right button's.
+                sim.messages.timer = 1;
+                sim.messages.current.place = systems::messages::Place::None;
+                return;
+            }
+            if (screen == Screen::City && sim.year_banner > 0 && lx >= 256 && ly < 64) {
+                // 0x0F95E: the same release over the new year's banner (x >= 256, y < 64) ends it (DS:0x6C7C = 1).
+                sim.year_banner = 1;
                 return;
             }
             if (screen == Screen::ForumHall && hall_bar.frame.contains(lx, ly)) {
@@ -3054,12 +3045,35 @@ int main(int argc, char** argv) {
                             apply_page_action(viewer::kActionBack);
                             break;
                         }
-                        if (save_mode && message_visible()) {
-                            // 0x0F93A: a right-click on the message dismisses it.
+                        if (save_mode && message_visible() &&
+                            sim.messages.current.place != systems::messages::Place::None) {
+                            // 0x0F982, the right button's release over the box of a message with a place
+                            // (DS:0x6C72): the view goes there (its cell less 10 and 5, put there when it was
+                            // posted), the message goes (DS:0x6C7A = 0), and the bar is back on page 0 with no
+                            // command in hand (DS:0x6D0E, 0x6D12, 0x6D14, 0x6D0C = 0). Without a place the release
+                            // is the ordinary right click (0x0FB6C, scroll mode / command mode).
                             int mx = 0, my = 0;
                             if (window.window_to_logical(cmd->x, cmd->y, &mx, &my) && message_box().contains(mx, my)) {
-                                sim.messages.timer = 1;
+                                const systems::messages::Message m = sim.messages.current;
+                                sim.messages.timer = 0;
                                 sim.messages.current.place = systems::messages::Place::None;
+                                if (m.place == systems::messages::Place::City) {
+                                    screen = Screen::City;
+                                    cam.x = (m.x - 10) * city_cell_px;
+                                    cam.y = (m.y - 5) * city_cell_px;
+                                    cam.clamp();
+                                } else {
+                                    screen = Screen::Province;
+                                    pcam.x = (m.x - 10) * render::kProvincePx;
+                                    pcam.y = (m.y - 5) * render::kProvincePx;
+                                    pcam.clamp();
+                                    province_image_dirty = true;
+                                }
+                                if (toolbar.original_bar()) toolbar.set_bar_page(0);
+                                tool_armed = false;
+                                province_armed = false;
+                                order_cohort = patrol_x = patrol_y = -1;
+                                city_image_dirty = true;
                                 break;
                             }
                         }
@@ -4008,7 +4022,20 @@ int main(int argc, char** argv) {
             if (save_mode && original_cursor && pointer_lx >= 0 && (screenshot_path.empty() || test_hover_x >= 0) &&
                 !toolbar_icons.frames.empty() && !toolbar_icons.frames[0].pixels.empty() &&
                 !(screen == Screen::City && tool_armed && !toolbar.contains(pointer_lx, pointer_ly))) {
-                const formats::PL8Frame& arrow = toolbar_icons.frames[0];
+                // On the province map in scroll mode the routine draws the dashed frame, or 0x2E / 0x2F while a
+                // Cohort order waits for its Cohort / its destination (overlays.hpp, findings section 52), at the
+                // pointer as it draws the arrow.
+                size_t pointer_frame = 0;
+                if (screen == Screen::Province) {
+                    const bool over_bar = province_orig() ? province_toolbar.contains(pointer_lx, pointer_ly)
+                                                          : province_bar.frame.contains(pointer_lx, pointer_ly);
+                    const int id = kProvinceCommands[province_command].id;
+                    const int stage = id >= 30 && id <= 33 ? (order_cohort < 0 ? 1 : 2) : 0;
+                    pointer_frame = static_cast<size_t>(viewer::original_pointer_frame(province_armed && !over_bar, stage));
+                    if (pointer_frame >= toolbar_icons.frames.size() || toolbar_icons.frames[pointer_frame].pixels.empty())
+                        pointer_frame = 0;
+                }
+                const formats::PL8Frame& arrow = toolbar_icons.frames[pointer_frame];
                 for (int iy = 0; iy < arrow.height; ++iy)
                     for (int ix = 0; ix < arrow.width; ++ix) {
                         const uint8_t idx = arrow.pixels[static_cast<size_t>(iy) * arrow.width + ix];
