@@ -19,7 +19,7 @@ It is not an emulator. Gaius **reimplements** the game: the simulation is transc
 | **A whole career** | A new game from the start screen; the city, the province with its Cohorts and battles, the Forum and its advisors, the map of the Empire, saving and loading, promotion through the Empire's ranks to Caesar, or dismissal if you stop paying tribute. |
 | **Exact where it can be** | A month is the original's 106 steps with its random numbers. One pass of the transcribed rules reproduces the land value and service layers of every real save on every one of its 10,000 cells; a month of steps reproduces six consecutive saves; the yearly accounts match every save's last year. |
 | **The original's look and sound** | Housing, workshops and walkers drawn from your `.PL8` sheets, the control bar, message box, Forum screens and battle screen as the original draws them (several checked pixel for pixel against DOSBox captures), the original opening, and the music and effects through a transcribed AIL driver on an emulated YM3812. |
-| **Runs everywhere** | In a browser (WebAssembly, nothing to install), on Windows, Linux, the Steam Deck and Android (arm64 and x86_64), all from one code base, with a resolution-independent UI, gamepad and touch controls, and a paged toolbar that grows with the screen. |
+| **Browser and Windows** | In a browser (WebAssembly, nothing to install) or on Windows, from one code base (Linux, the Steam Deck and Android build from it too, but are paused), with a resolution-independent UI, gamepad and touch controls, and a paged toolbar that grows with the screen. |
 | **Modern comforts** | Fullscreen, borderless or windowed; UI scale 1 to 4; edge, key and middle-drag scrolling; every key and button rebindable, with the original's own keys (F1-F3, F, G, R, S, 1-3, T) as well; a tutorial through the first rank that warns before a tax or a run of losing years ruins the city; German and French translations of Gaius's own texts; your choice of Gaius's gold pointer or the original's arrow; and the original's game pace or a faster one. |
 | **Compatible saves** | Reads and writes the original's `.SAV` files; every real save round-trips byte for byte. Gaius saves to its own folder, never over your DOS game's. |
 | **Tools for modders and tinkerers** | Python scripts to export every picture, sprite, sound, tune and map to PNG, WAV and MIDI; list, render, compare and check saves; command-line tools for every file format. |
@@ -33,9 +33,9 @@ Every release is on the [releases page](https://github.com/0x695/Gaius/releases)
 |---|---|---|
 | **Your browser** | [open the page](https://0x695.github.io/Gaius/) | Nothing to install. It asks for your copy of Caesar the first time; the browser keeps it and your saves. |
 | **Windows** | `gaius-<version>-windows-x64.exe` (or the `.zip`, which adds the readme and licences) | Run it. One file, nothing to install: even the language files are inside. It is not code-signed yet, so Windows SmartScreen may ask you to confirm. |
-| **Linux and Steam Deck** | `gaius-<version>-linux-x86_64.tar.gz` | Needs SDL 2. The Steam Deck notes are inside ([`STEAM_DECK.md`](../packaging/linux/STEAM_DECK.md)). |
-| **Android** | `gaius-<version>-android.apk` | Allow installs from your browser or file manager, then pick your Caesar folder when it asks. |
 | **Your own server** | `gaius-<version>-web.zip` | The browser version as static files ([`web/README.md`](../web/README.md)). |
+
+Linux, the Steam Deck and Android are paused: they are no longer released, though their code is kept and Linux can still be built from source (below).
 
 Each build says which version it is: `gaius --version`, the Settings screen's Files tab, and the browser page's footer. What changed between versions: [`CHANGELOG.md`](../CHANGELOG.md).
 
@@ -119,7 +119,7 @@ A few things that turned up on the way:
 
 The cheapest way to help is a **save file**. Play the US build, send a `CAESAR??.SAV`, and `python scripts/check_saves.py` shows whether Gaius's simulation reproduces it cell for cell. Every new save widens the net that caught every wrong parameter in the first version of the service layer.
 
-What is open: the Tower command, the original's start screen, captures of the province view and the message box to check against, and a water plan so the playtest bot can reach Caesar again. Nothing has run on a physical Android phone or a Steam Deck yet; reports from either are welcome.
+What is open: the Tower command, the original's start screen, captures of the province view and the message box to check against, and a water plan so the playtest bot can reach Caesar again. Releases are for Windows and the browser; Linux, the Steam Deck and Android are paused.
 
 House rules: new source files start with an `SPDX-License-Identifier` line; findings carry their confidence label; tests that need game files skip rather than fail when `GAIUS_TEST_ASSETS` is not set; and no original game file goes into this repository, ever.
 
@@ -139,7 +139,7 @@ House rules: new source files start with an `SPDX-License-Identifier` line; find
 
 **Is this Caesar II or Caesar III?** No, only the first game. Caesar III has [Julius](https://github.com/bvschaik/julius) and [Augustus](https://github.com/Keriew/augustus).
 
-**Does it run on the Steam Deck?** It is built for it, with gamepad-only play and fullscreen on first start ([notes](../packaging/linux/STEAM_DECK.md)), but nobody has tried it on the real hardware yet. The same goes for a physical Android phone; the emulator, Windows and CI's Linux build are checked.
+**Does it run on the Steam Deck or Android?** Those builds are paused: no release carries them. The code is still in the repository (gamepad-only play and fullscreen on the Deck, [notes](../packaging/linux/STEAM_DECK.md); touch and folder import on Android, [`android/README.md`](../android/README.md)), and Linux builds from source, but only Windows and the browser are tested and released.
 
 **Is it finished?** The whole game plays from start to Caesar; what is left is polish and checking more screens against the real game (see the roadmap).
 

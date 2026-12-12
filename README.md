@@ -8,7 +8,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/status-playable-d4a537?style=flat-square" alt="status: playable">
-  <img src="https://img.shields.io/badge/platforms-Browser%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20Steam%20Deck%20%C2%B7%20Android-8b1a1a?style=flat-square" alt="platforms: browser, Windows, Linux, Steam Deck, Android">
+  <img src="https://img.shields.io/badge/platforms-Browser%20%C2%B7%20Windows-8b1a1a?style=flat-square" alt="platforms: browser, Windows">
   <img src="https://img.shields.io/badge/code-GPL--3.0--or--later-d4a537?style=flat-square" alt="code: GPL-3.0-or-later">
 </p>
 
@@ -24,11 +24,11 @@ Gaius is an open-source reimplementation of **Caesar** (Impressions Games, 1992,
 
 - A whole career: build cities, fight off barbarians, get promoted to Caesar
 - The original's look and sound, with saves it can still read
-- Browser, Windows, Linux, Steam Deck or Android; mouse, gamepad or touch
+- In your browser or on Windows; mouse, keyboard or gamepad
 
 ## Status
 
-✅ done · 🟡 partly · ⬜ not yet
+✅ done · 🟡 partly · ⬜ not yet · ⏸️ paused
 
 | | Feature | Notes |
 |:---:|---|---|
@@ -37,7 +37,7 @@ Gaius is an open-source reimplementation of **Caesar** (Impressions Games, 1992,
 | ✅ | Look and sound | the original's screens, music and effects |
 | ✅ | Saving | reads and writes the original's `.SAV` files |
 | 🟡 | Screen accuracy | province view and message box still to compare |
-| 🟡 | Devices | not yet tried on a real Android phone or Steam Deck |
+| ⏸️ | Linux, Steam Deck, Android | builds paused; the code is still there |
 | ⬜ | Tower command | |
 | ⬜ | Original start screen | |
 
@@ -45,7 +45,7 @@ Gaius is an open-source reimplementation of **Caesar** (Impressions Games, 1992,
 
 **Scroll** arrows · **Build** left click · **Toolbar / cancel** right click · **Zoom** wheel · **Settings** Esc
 
-Gamepad and touch work too: see [all controls](docs/GUIDE.md#controls).
+A gamepad works too: see [all controls](docs/GUIDE.md#controls).
 
 ## Run it yourself
 

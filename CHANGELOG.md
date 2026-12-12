@@ -21,6 +21,7 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 - A cheat in Settings > Game: 1000 Dn into the city's funds, as often as you like, up to the treasury's 25000.
 
 ### Changed
+- Releases are for Windows and the browser only. The Linux, Steam Deck and Android packages are paused: no release carries them, though their code is kept and Linux still builds from source.
 - Android and the Steam Deck: a screen with 3 or more pixels to a picture pixel (a 720p phone, the Deck) gets the original's one-row control bar; the double-size bar covered half the picture.
 - Settings, the save and load page and the name dialog stop the game's clock while they are open, as the original's Options screen does.
 - Tribune: Automatic also lets plebs go and lowers a duty when the city has shrunk, so their welfare no longer empties a smaller city's treasury.

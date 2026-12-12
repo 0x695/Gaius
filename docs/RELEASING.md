@@ -7,10 +7,10 @@ A release is a commit tagged `v<version>`. Pushing the tag runs `.github/workflo
 | Download | Built by | Notes |
 |---|---|---|
 | `gaius-<version>-windows-x64.exe` and `.zip` | `windows` job: MSVC, SDL 2 and the C++ runtime linked in (vcpkg `x64-windows-static`), `packaging/windows/make_zip.ps1` | one `gaius.exe` that needs nothing installed (the language files are built into it), alone and in the zip with a readme, `LICENSE`, `THIRD_PARTY_NOTICES.txt`. Signed when the repository has a signing certificate (below); otherwise unsigned, and Windows SmartScreen warns. |
-| `gaius-<version>-linux-x86_64.tar.gz` | `linux` job (Ubuntu 22.04), `packaging/linux/make_tarball.sh` | the program, launcher, desktop entry, icon, Steam Deck notes. Needs the system's SDL 2. |
 | `gaius-<version>-web.zip` | `web` job: Emscripten 6.0.11 | the page of [`web/`](../web/README.md), to host yourself; the hosted copy is the GitHub Pages site. |
-| `gaius-<version>-android.apk` and `.aab` | `android` job | signed, if the repository has the keystore secrets (below); otherwise `gaius-<version>-android-debug.apk`, debug-signed and installable for testing. This job may fail without stopping the release. |
 | `SHA256SUMS` | `publish` job | checksums of everything above. |
+
+Windows and the browser are the supported releases. The Linux tarball and the Android APK are paused: their jobs were taken out of the workflow (2026-12-12), and `packaging/linux/make_tarball.sh`, `android/` and the Android signing notes below are kept for when they come back.
 
 The release notes are the section of [`CHANGELOG.md`](../CHANGELOG.md) that carries the version, followed by a short list of downloads. A `0.x` version is published as a pre-release.
 
@@ -32,7 +32,7 @@ The release notes are the section of [`CHANGELOG.md`](../CHANGELOG.md) that carr
 
 A mistake in a published release: fix it, delete the release and the tag (`gh release delete vX.Y.Z --cleanup-tag`), and tag again; or re-run the workflow, which replaces the files of a release that already exists.
 
-## Android signing (once)
+## Android signing (paused, kept for later)
 
 Without a key the workflow builds a debug APK. For a signed release, make a keystore (`keytool -genkeypair -v -keystore gaius.keystore -alias gaius -keyalg RSA -keysize 2048 -validity 10000`), **keep it and its passwords somewhere safe outside the repository** (a lost key means a new app for the stores), and add these repository secrets (*Settings > Secrets and variables > Actions*):
 
