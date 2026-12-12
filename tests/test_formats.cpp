@@ -79,6 +79,7 @@
 #include "ui/buttons.hpp"
 #include "ui/forum_screens.hpp"
 #include "ui/options_screen.hpp"
+#include "ui/start_screen.hpp"
 #include "ui/interface.hpp"
 #include "ui/maps_screen.hpp"
 #include "ui/name_entry.hpp"
@@ -5884,6 +5885,77 @@ void test_options_screen() {
     CHECK(treasurer.pixels != rest);
 }
 
+void test_start_screen() {
+    std::printf("test_start_screen (0x27DDF start screen, DS:0x1472 buttons, vs capture)\n");
+    namespace ui = gaius::ui;
+    // The arrows' handlers (0x27F54-0x27F83): down is less money, the ends hold.
+    int level = 0, skill = 0;
+    ui::start_arrow(ui::kStartFundingUp, level, skill);
+    CHECK(level == 0);
+    for (int i = 0; i < 12; ++i) ui::start_arrow(ui::kStartFundingDown, level, skill);
+    CHECK(level == 9);
+    ui::start_arrow(ui::kStartFundingUp, level, skill);
+    CHECK(level == 8);
+    ui::start_arrow(ui::kStartDifficultyDown, level, skill);
+    CHECK(skill == 0);
+    for (int i = 0; i < 4; ++i) ui::start_arrow(ui::kStartDifficultyUp, level, skill);
+    CHECK(skill == 2);
+    ui::start_arrow(ui::kStartOk, level, skill);
+    CHECK(level == 8 && skill == 2);
+    // The table: seven records, Choose name and Load act on release, OK at once.
+    auto buttons = ui::start_buttons(false);
+    CHECK(buttons.size() == 7 && ui::start_buttons(true).size() == 9);
+    CHECK(buttons[ui::kStartChooseName].mode == ui::ButtonMode::Release &&
+          buttons[ui::kStartOk].mode == ui::ButtonMode::Momentary);
+    CHECK(ui::button_at(buttons, 12 * 16 + 4, 10 * 16 + 4) == ui::kStartOk);
+    CHECK(ui::button_at(buttons, 13 * 16 + 4, 4 * 16 + 4) == ui::kStartFundingUp);
+    {
+        // A click on OK fires it on the press, and its pressed frame lasts the start screen's 25.
+        ui::ButtonTracker t;
+        t.timer = ui::kStartButtonTimer;
+        ui::Pointer p{12 * 16 + 4, 10 * 16 + 4, true, false};
+        CHECK(ui::process_buttons(buttons, t, p) == ui::kStartOk);
+        CHECK(buttons[ui::kStartOk].state == ui::kStartButtonTimer);
+    }
+
+    std::string dir = test_assets_dir();
+    if (dir.empty()) { skip("GAIUS_TEST_ASSETS not set"); return; }
+    ui::InterfaceArt art;
+    try {
+        art = ui::load_interface_art(dir);
+    } catch (const gaius::formats::FormatError& e) {
+        skip(std::string("interface files: ") + e.what());
+        return;
+    }
+    const auto img = ui::compose_start_screen(art, 0, 0);
+    // Gaius's extras stay in the black band above the panel.
+    ui::StartExtras extras{"Tutorial Off", "Settings", false};
+    const auto with = ui::compose_start_screen(art, 0, 0, &extras);
+    size_t changed = 0, outside = 0;
+    for (size_t i = 0; i < img.pixels.size(); ++i)
+        if (img.pixels[i] != with.pixels[i]) {
+            ++changed;
+            if (i / 320 >= 32) ++outside;
+        }
+    CHECK(changed > 0 && outside == 0);
+    // Another level and difficulty change only the values' stones.
+    const auto other = ui::compose_start_screen(art, 9, 2);
+    size_t moved = 0;
+    for (size_t i = 0; i < img.pixels.size(); ++i) {
+        if (img.pixels[i] == other.pixels[i]) continue;
+        const int x = static_cast<int>(i % 320), y = static_cast<int>(i / 320);
+        const bool in_values = (y >= 0x40 && y < 0x50 && x >= 0xF0 && x < 0x120) ||
+                               (y >= 0x60 && y < 0x70 && x >= 0xF0 && x < 0x120) ||
+                               (y >= 0x40 && y < 0x60 && x >= 0x20 && x < 0xA0);
+        if (!in_values) ++moved;
+    }
+    CHECK(moved == 0);
+    const fs::path shot = fs::path(dir) / "gaius_test_screens" / "7489533-caesar-dos-creating-a-new-mission.png";
+    if (!fs::exists(shot)) { skip("start screen capture missing"); return; }
+    // Trivial, Easy: the capture is pixel for pixel the screen, but for the pointer over Load (x 205-224, y 146-166).
+    CHECK(compare_with_capture(img, art.palette, shot, {{204, 144, 22, 24}}) == 0);
+}
+
 void test_governor_dialogs() {
     std::printf("test_governor_dialogs (0x0BE7C requirements, 0x0C06A salary, 0x0C17D donation)\n");
     namespace ui = gaius::ui;
@@ -8211,6 +8283,7 @@ int main() {
     test_governor_dialogs();
     test_buttons();
     test_options_screen();
+    test_start_screen();
     test_campaign_new_game();
     test_ui_panel_pages();
     test_province_render_corpus();
