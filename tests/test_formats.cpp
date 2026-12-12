@@ -1925,6 +1925,99 @@ void test_construction_pipes_real_saves() {
     CHECK(reservoirs > 0);
 }
 
+// The Tower (command 8, 0x1483F): a wall piece becomes its tower; anything else is refused.
+void test_construction_tower() {
+    std::printf("test_construction_tower (the Tower handler on wall pieces)\n");
+    using namespace gaius::systems::construction;
+    CHECK(placement_spec(CommandId::Tower).kind == PlacementKind::DragAutoTiled);
+    auto f = fresh();
+    for (auto& row : f->city.tile) row.fill(0x1D);
+    // Every wall piece the handler names, and nothing else.
+    const std::pair<int, int> pieces[] = {{0x92, 0x9E}, {0x93, 0x9F}, {0x96, 0x9A},
+                                          {0x97, 0x9B}, {0x98, 0x9C}, {0x99, 0x9D}};
+    for (int t = 0; t < 256; ++t) {
+        int want = 0;
+        for (const auto& [wall, tower] : pieces)
+            if (t == wall) want = tower;
+        CHECK(tower_form(static_cast<uint8_t>(t)) == want);
+        f->city.tile[5][5] = static_cast<uint8_t>(t);
+        f->city.operational_state[5][5] = 0x23;
+        CHECK(place_tower(f->city, 5, 5) == (want != 0));
+        CHECK(f->city.tile[5][5] == (want != 0 ? want : t) && f->city.operational_state[5][5] == 0x23);
+    }
+    CHECK(!place_tower(f->city, -1, 0) && !place_tower(f->city, kCityW, 0));
+
+    // A wall run, then a tower on its west end: nothing else changes, and laying the wall on beside it keeps it.
+    for (auto& row : f->city.tile) row.fill(0x1D);
+    DragState drag;
+    for (int x = 10; x <= 12; ++x) CHECK(place_wall(f->city, drag, x, 10));
+    CHECK(f->city.tile[10][10] == 0x92 && f->city.tile[10][11] == 0x92 && f->city.tile[10][12] == 0x92);
+    CHECK(place_tower(f->city, 10, 10) && f->city.tile[10][10] == 0x9E);
+    CHECK(!place_tower(f->city, 10, 10));  // a tower already: refused, so not charged
+    CHECK(f->city.tile[10][11] == 0x92 && f->city.tile[10][12] == 0x92);
+    CHECK(place_wall(f->city, drag, 13, 10) && f->city.tile[10][10] == 0x9E && f->city.tile[10][13] == 0x92);
+    // A vertical run: its pieces are 0x93 and take 0x9F.
+    for (int y = 20; y <= 22; ++y) CHECK(place_wall(f->city, drag, 30, y));
+    CHECK(place_tower(f->city, 30, 21) && f->city.tile[21][30] == 0x9F);
+    CHECK(f->city.tile[20][30] == 0x93 && f->city.tile[22][30] == 0x93);
+    // A corner piece takes a corner tower.
+    CHECK(place_wall(f->city, drag, 40, 40) && place_wall(f->city, drag, 41, 40) && place_wall(f->city, drag, 40, 41));
+    const uint8_t corner = f->city.tile[40][40];
+    CHECK(corner >= 0x96 && corner <= 0x99);
+    CHECK(place_tower(f->city, 40, 40) && f->city.tile[40][40] == corner + 4);
+    // Ground, a gate and a T piece are refused.
+    CHECK(!place_tower(f->city, 50, 50));
+    f->city.tile[50][50] = 0x94;
+    CHECK(!place_tower(f->city, 50, 50));
+    f->city.tile[50][50] = 0xB3;
+    CHECK(!place_tower(f->city, 50, 50));
+}
+
+// Every tower in the real saves: the walls cleared to open ground and laid again in row order, then a tower raised
+// where the save has one, give back the save's grid cell for cell.
+void test_construction_towers_real_saves() {
+    std::printf("test_construction_towers_real_saves (walls and towers rebuilt from the real saves)\n");
+    std::string dir = test_assets_dir();
+    if (dir.empty()) { skip("GAIUS_TEST_ASSETS not set"); return; }
+    using namespace gaius::systems::construction;
+    const fs::path saves = fs::path(dir) / "gaius_test_saves";
+    if (!fs::exists(saves)) { skip("gaius_test_saves not found"); return; }
+    std::vector<fs::path> files;
+    for (const auto& e : fs::directory_iterator(saves))
+        if (e.is_regular_file() && e.file_size() == 57126) files.push_back(e.path());
+    std::sort(files.begin(), files.end());
+    int towers_total = 0;
+    for (const fs::path& p : files) {
+        CityState st = load(save::load(p.string()));
+        const auto saved = std::make_unique<CityMap>(st.city);
+        std::vector<std::pair<int, int>> walls, towers;
+        for (int y = 0; y < kCityH; ++y) {
+            for (int x = 0; x < kCityW; ++x) {
+                const uint8_t t = saved->tile[y][x];
+                const bool tower = t >= 0x9A && t <= 0x9F;
+                if (tower || t == 0x92 || t == 0x93 || (t >= 0x96 && t <= 0x99) || (t >= 0xB3 && t <= 0xB7)) {
+                    walls.push_back({x, y});
+                    st.city.tile[y][x] = 0x1D;
+                }
+                if (tower) towers.push_back({x, y});
+            }
+        }
+        if (towers.empty()) continue;
+        DragState drag;
+        int refused = 0;
+        for (const auto& [x, y] : walls) refused += !place_wall(st.city, drag, x, y);
+        for (const auto& [x, y] : towers) refused += !place_tower(st.city, x, y);
+        int changed = 0;
+        for (int y = 0; y < kCityH; ++y)
+            for (int x = 0; x < kCityW; ++x) changed += st.city.tile[y][x] != saved->tile[y][x];
+        std::printf("  %s: %zu wall cells, %zu towers rebuilt (refused %d, cells different %d)\n",
+                    p.filename().string().c_str(), walls.size(), towers.size(), refused, changed);
+        CHECK(refused == 0 && changed == 0);
+        towers_total += static_cast<int>(towers.size());
+    }
+    if (towers_total == 0) skip("no save with a tower");
+}
+
 // Forum (0x14D2F) and Workshop (0x15377), and removing their records on
 // demolition (0x1287C / 0x12963), on a synthetic save.
 void test_construction_forum_and_workshop() {
@@ -7514,9 +7607,9 @@ void test_ui_original_bar() {
     CHECK(bar.bar_page() == 1 && bar.index_of(CommandId::Road) == 1 && bar.index_of(CommandId::Temple) == -1);
     bar.show_command(CommandId::Housing);
     CHECK(bar.bar_page() == 0 && bar.index_of(CommandId::Housing) == 5);
-    // The Tower is shown but not available; the label row names a button.
+    // The Tower is shown and available (transcribed 2026-12-12); the label row names a button.
     bar.set_bar_page(1);
-    CHECK(bar.entry(7).command == CommandId::Tower && !bar.entry(7).available);
+    CHECK(bar.entry(7).command == CommandId::Tower && bar.entry(7).available);
     CHECK(std::string(bar.label(1)) == "Road" && std::string(bar.label(0)) == "Main Toolbar");
     bar.set_bar_page(0);
     CHECK(std::string(bar.label(0)) == "Go to Province" && std::string(bar.label(1)) == "Go to Forum");
@@ -8132,6 +8225,8 @@ int main() {
     test_construction_drag_rules();
     test_construction_pipes();
     test_construction_pipes_real_saves();
+    test_construction_tower();
+    test_construction_towers_real_saves();
     test_construction_forum_and_workshop();
     test_service_fountain_supply();
     test_service_events();
