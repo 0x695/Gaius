@@ -1292,8 +1292,6 @@ A draw, then seven passes, repeated from the start until the river fits (`DS:0x4
 - Who calls `0x06F05` isn't traced, so where the terrain is made within a province's start is inferred; `start_province` makes it first.
 - The start screen (funding, difficulty, name) and the first province's choice for a new game.
 
-
-
 ## 32. The screens: the Forum's buttons, the province view and the game's name tables (2026-09-15)
 
 `systems::forum` transcribes what the Forum screens' buttons do; `render::render_province` draws the province view; `gaius_viewer` puts them on screen with the promotion, battle, maps and ending screens (section 32.4).
@@ -1361,7 +1359,6 @@ With `DS:0x6CAE` = 1 the map draw (`0x06369` -> `0x065D9`) scrolls the province 
 - The start screen (funding, difficulty, name) and a new game's first province.
 - The construction need `DS:0x6C3E` on the Tribune's page, which the save doesn't keep.
 
-
 ## 33. Saving, loading and a new game (2026-09-15)
 
 ### 33.1 The loader reads what the writer writes
@@ -1397,7 +1394,6 @@ A promotion (`0x0FB34`) runs step 5 in the same order. That settles section 31.4
 
 - Typing the governor's name (the start screen shows the default) -- done in section 40.
 - Whether a Gaius-written save of a Gaius-played city runs in the original: the format is proven, but a city Gaius built isn't checked in DOSBox.
-
 
 ## 34. The remaining files: animations, the Forum's click map, the empire markers, sound and music (2026-09-15)
 
@@ -1443,7 +1439,6 @@ Three 32 × 10 frames: a column's capital, shaft and base. The ratings advisor d
 - **`.XMI`/`.XM2`** is Miles Extended MIDI, also published. `formats::xmi` converts all 28 files to Standard MIDI at 120 ticks a second.
 - **The international build's `.MDI` files** are not those files converted (correcting `docs/CAESAR_GOG_BUILD_FINDINGS.md` section 7's "same music, different container"). They are re-orchestrated for General MIDI: drums moved from channel 9 to other channels and pitches, channels renumbered, velocities changed. Some are also renamed: the US `CZARJIN1` is the international `CZARJIN2`. What survives is the note count and the timing. Every note onset of the US `CZARJIN1`, `6`, `A` and `B` lands within 0.017 quarter notes of the matching `.MDI`'s, which confirms the 120-ticks-a-second conversion (`test_xmi_matches_mdi`).
 - **Playing either** came with section 45: which routine plays which effect and tune, and the game's own music driver.
-
 
 ## 35. Messages, the game speed, and the last unnamed words (2026-09-15)
 
@@ -1573,7 +1568,6 @@ Where the game shows it:
 
 Gaius's terrain generation takes no visible time, so the viewer doesn't show the second screen.
 
-
 ## 38. The battle screen's art (2026-09-16)
 
 Section 27 transcribed the rounds; this section reads the screen `0x22116` draws them on. `ui::BattleScreen` implements it, and `gaius_viewer` shows it when the files are present (otherwise the plain page of section 32).
@@ -1673,7 +1667,6 @@ This corrects section 34.1, which had the victory and defeat animations the wron
 
 No DOSBox capture of this screen exists to compare pixels against.
 
-
 ## 39. The maps screen (2026-09-16)
 
 The original's maps screen (`0x0B717`) is a small map of the whole city beside six buttons, not a tint over the city view. `ui::compose_maps_screen` draws it, and `gaius_viewer` shows it in place of its own overlay tints when the files are present. Against the DOSBox capture `2053402-caesar-dos-evaluating-your-infrastructure.png`, every pixel outside the map and the mouse pointer matches at 6-bit level (53,424 pixels, `test_maps_screen`).
@@ -1723,7 +1716,6 @@ Pixel (0x16 + x, 0x26 + y) is cell (x, y). The layers are read through bases tha
 
 **Not compared:** the map's own pixels -- the capture's city isn't one of the saves -- and the frames `0x0DC18` loops over while the map draws in (`DS:0x6D24` counts three passes).
 
-
 ## 40. The governor's name (2026-09-16)
 
 `ui::NameEntry` implements the name and its dialog. `gaius_viewer`'s start screen has a "Choose name" button and shows the name.
@@ -1762,7 +1754,6 @@ The start screen's "Choose name" button (`0x27F84`) calls it with the button rec
 ### 38.4 MINIFONT's colour (2026-09-16)
 
 The text routine `100F:1583` sends a glyph from the sheet at `54E0:C254` (`MINIFONT`) to `1F6F:292B` rather than the sprite blitter. That routine walks the glyph's 16-bit rows and plots each set bit through `2EF9:11A4` with the colour word `2EF9:0039` set to 0, so every MINIFONT text is colour 0 of the palette on screen. That is black in both `SHADE.256` and `WAR2.256`. The battle screen's figures (38.1) are black, not colour 1 as first drawn; the maps screen's legend (section 39) matched its capture this way. DEFINITIVE.
-
 
 ## 41. The Forum's screens in the original's art (2026-09-16)
 
@@ -2313,3 +2304,47 @@ Section 33.2 read what the start screen `0x27DDF` sets; this reads how it looks.
   The handlers' segment word in the image is `0x2700`, so `flat = 0x27000 + offset`. While the screen runs `DS:0x6D62` is 0x19 (`0x27DF0`), so a momentary button stays pressed 25 frames (10 elsewhere, restored at `0x27F4D`). The loop counts `DS:0x6D46` down and leaves when it reaches 1: OK shows pressed for nine more frames before the game begins; a load leaves on the next frame. The original takes no keys on this screen.
 
 **In Gaius.** `gaius_viewer` draws this screen whenever the game's interface files are there (the logical screen is always 320 x 200), and its "A new career" page without them. Gaius's extras go into the black band above the panel, which the original leaves empty: a Tutorial button at cell (1, 1) with "Tutorial On/Off" and a Settings button at (11, 1), drawn with the same P_BLOCKS frames (`StartExtras`; the capture comparison composes without them). Keys, Gaius's own: Up / Down the funding (up is more money, as the up arrow), Left / Right the skill level, Enter OK, N the name, L load, T the tutorial, Escape Settings; a key presses its button as a click would. The name dialog is drawn over the screen, as `0x27F84` does; Load opens Gaius's slot page in place of the file dialog. Headless: `gaius_viewer <game folder> --no-intro --frames 3 --screenshot out.png`, with `--test-click X Y` to press a button.
+
+## 54. The walkthrough's and the EU video's leads, settled (2026-12-12)
+
+Seven leads left open by sections 50 and 51, each read in the US `CSR.EXE`. Two were differences and are fixed (54.3, 54.4), one is new in Gaius (54.6); the others agree with the transcription or are reported only.
+
+### 54.1 The top map row
+
+The walkthrough says building on the city map's top row grows stray roads and turns pipe into river. **Not found in the code.** Every instruction that writes a tile through a displacement of -100, -99 or -101 (a whole-image scan for `26 C6 ... 9C FF` and its kin) is in three routines: the road's north re-tiling `0x17EC5`, the wall's `0x1C12E` and the pipe's `0x1EC13`; each starts with `camera row (DS:0x6CB4) + (pointer y + 8) / 16 > 0` and does nothing on row 0. The east, south and west re-tilings test `< 99` and `> 0` the same way (`0x1834D`, `0x1879C`, `0x18C27`, `0x1EE5B`, `0x1F06A`, `0x1F2B5`), and so do the province's (`0x19088` and on, against 39). The eight-neighbour snapshot `0334:4161` (flat `0x074A1`) tests all four edges before it reads (an edge slot gets 0 and the routine's argument as its flag). The terrain generator uses the same snapshot. The only reads above row 0 are read-only: the pipe's "does the corner face the new piece" test `0x1EA26`, which runs only when the north slot is a pipe (never on row 0), the corner tests at `0x1E97D`/`0x1E9C0`, and the renderer's prefecture/house test at `0x203E1` (a drawing choice). They read `43A5:FF9C + x` -- 16-bit wrap, memory outside the tile layer -- so at most they refuse a piece or change a picture. Gaius reads 0 there. STRONG INFERENCE (writes through a computed index were not scanned); whatever the walkthrough saw, nothing in the construction or terrain code makes it, and nothing was changed.
+
+### 54.2 The battle's tactics
+
+The walkthrough says the tactics change nothing. **They change the barbarians' figure.** The four buttons (`0x2250F`: x 16-47 Tortoise `0x2308E`, 64-95 Assault `0x231E2`, 112-143 Flank `0x23212`, 160-191 Charge `0x23242`, 208 on Retreat `0x230BE`) each load their own word -- `DS:0x6BCE`, `0x6BD4`, `0x6BD2`, `0x6BD0` -- double it, add the army's size (+0x30) and `2EF9:0286 & 7`, and call `0x229A3`, which compares it, shifted right twice, with the Romans' figure shifted the same way (section 27.2). `systems::battle::fight_round` and the race table `3496:1790` agree byte for byte. What the player may have seen: the difference is 2 per point of the race's row before the shift, so after it a tactic moves the barbarians by 0-4, and some rows barely differ (the Saxons are 5, 6, 6, 6). DEFINITIVE; no change.
+
+### 54.3 Which button goes to a message's place
+
+The mouse routine `100F:12F0` sets `DS:0x6D56` while the left button (bit 0) is held and `DS:0x6D54` while the right (bit 1) is; a release sets `DS:0x6D4E` (left) or `DS:0x6D4C` (right). The main loop calls `0x0F93A` on a left release and `0x0F982` on a right one.
+
+- **Left release, `0x0F93A`:** over the message box (x < 256, y < 48) the message goes on the next frame (`DS:0x6C7A` = 1 if it was showing) and forgets its place (`DS:0x6C72` = 0); over the new year's banner (x >= 256, y < 64) the banner goes the same way (`DS:0x6C7C` = 1); elsewhere `11C6:0499`, the control bar's click (it acts only from y 176).
+- **Right release, `0x0F982`:** if the message has a place (`DS:0x6C72`) and the pointer is over the box, the view goes there (`DS:0x6CAE` = `DS:0x6C70`, the city's scroll `DS:0x6CB6`/`0x6CB4` or the province's `0x6CB2`/`0x6CB0` = the cell less 10 and 5, kept when it was posted, `0x27A54`), the message goes at once (`0x6C7A` = 0), and the bar returns to page 0 with no command (`DS:0x6D0E`, `0x6D12`, `0x6D14`, `0x6D0C` = 0). Otherwise `0x0FB6C`: the scroll-mode / command-mode toggle (`DS:0x6CAC`), which also puts the pointer at (160, 90) or (160, 180) in the mouse's units.
+
+**Gaius had them the other way round** -- a left click went to the place and a right click dismissed. Now as the original: the left click dismisses (and ends the year's banner), the right click on a message with a place goes there and puts the command down, and a right click on one without a place is the ordinary right click. DEFINITIVE. The right click's pointer jump is not reproduced.
+
+### 54.4 Armies walled in on the province map
+
+`0x26454` (a step of a province actor) records what blocks it through `0x26A8F`, a jump table at `0x26B2C` over the walk table's value v = 2..9: 1, 2, 4, 8, 0x10, **0 for 7, 0x20 for 8, 0x40 for 9**. Gaius had `1 << (v - 2)` for 2-8 and 0 for 9 (sections 20 and 28), so a road (v 8, tiles `0x36`-`0x41`) took the highway's class 0x40, a highway (v 9, `0x6D`-`0x77`) none, and a gate or crossing (v 7) the roads' 0x20. The march `0x24B66` (blocked, and `2EF9:0286` < 20) then wrecks by class (`0x24C62`, the class looked up in the seven words at `0x24E88`): 1 or 2 (open ground's obstacles, towers on walls) at `low7` = 0x21; 4 (wall pieces `0x42`/`0x43`, `0x46`-`0x49`, `0x68`-`0x6C`) at 0x0B-0x0D; 8 at 0x15-0x1F; 0x10 pillages a town; 0x20 (roads) at 0x15-0x1F with "Barbarians are approaching your roads" at 0x15-0x18; 0x40 (highways) at 0x19-0x1F with "... your highway". So a wall holds an army until a draw lets it through -- 3 chances in 128 on a frame whose walk draw is under 20 -- and a gate never falls. With the fix, armies blocked by roads wreck them with the roads' message, highways can be wrecked, and gates stand. `actors::blocked_class`, used by the city walkers' step too (whose tables only use the classes 1, 2, 4 and 8, so the city is unchanged); `test_province_armies`. DEFINITIVE. Every save and the month checks are unchanged.
+
+### 54.5 The original's save and load dialogs
+
+Reported only; Gaius's eight slots are its own. The Options screen's Load (`0x0EE07`) and Save (`0x0EE93`) both:
+
+1. list the folder: `100F:001E` runs the C library's `findfirst`/`findnext` over `*.sav` (`DS:0x0D53`, `0x0D59`) and keeps every name, 13 bytes each, at `DS:0x52C7`, the count in `DS:0x52C5` -- no limit while listing;
+2. show the dialog `0x0C558` (`0334:9218`): a 16 x 12 panel at (32, 0) and a 14 x 5 inner box at (48, 100); **at most 18 names** (`DS:0x52C5` is cut to `0x12`), in MINIFONT in two columns -- name *i* at x = 70 + 84 (*i* mod 2), y = 104 + 8 (*i* / 2); "OK" (`DS:0x0C53`) at (40, 68) and the string through `DS:0x6E4E` at (40, 84) in the large font;
+3. take a name: the name buffer (far pointer `DS:0x5854`, the default `CaesarXX.sav`, `DS:0x0DDD`) is edited in place by `0x0A1E1` and `100F:0F79` with the cursor `-` (`DS:0x0C5E`) at x = 68 + 16 x position, y = 41, at most 8 characters before the `.sav` (`DS:0x6D30` = length - 4, `DS:0x6D32` held to 8); a left click on a listed name (`0x0C7DE`: x 70-238, y 104-176, index = 2 x ((y - 104) / 8) + (x - 70) / 84) copies it into the buffer;
+4. on OK: Load asks "Load this file?" (`DS:0x39D7`, through `DS:0x7036`), loads (`0x111F7`) and shows one of two results by its return (the strings "Loaded OK." and "File not found." are the candidates; the far pointers `DS:0x6E22`/`0x6E26` were not followed); Save tests whether the file exists (`100F:09EB`), asks "OK to overwrite file?" (`DS:0x313B`) if it does, writes (`0x10088`) and shows one of two results the same way ("Saved OK." / "Saving error.", through `DS:0x6E1A`/`0x6E1E`). The dialog returns 1 for OK and 0 for Cancel (`DS:0x6D46`).
+
+So the original saves under any DOS name the player types, shows the first 18 `.sav` files of the folder (a 19th exists but is not shown), and the name is the file name -- there is no separate title. DEFINITIVE for the routine's shape; which question string `DS:0x6E4E` holds is set at run time and was not followed.
+
+### 54.6 The scroll-mode pointer frames `0x2E` and `0x2F`
+
+`1F6F:159F` draws a POINTERS frame at the pointer when there is no preview picture to draw (no `DS:0x6D12`, or command mode): frame 0 in command mode (`DS:0x6CAC` = 0); in scroll mode by `DS:0x6CA8`: 0 the dashed frame (1), 1 frame `0x2E`, 2 frame `0x2F`, anything else 0. `DS:0x6CA8` is the Cohort order's stage: the Halt, Patrol, Attack and Go Home buttons (commands 30-33, `0x17B5A`-`0x17BDA`) set it to 1, "click a Cohort"; the order loops (`0x15786` and on) set it to 2 once a Cohort is picked, "click where it goes" (`0x157B1`, `0x158D9`, `0x15A86`, `0x15B43`), and back to 1 after each order or a right click; every building command sets it to 0 (`0x172FE`-`0x17B45`). Every province command sets `DS:0x6D12` to 0 (read from the handlers of commands 30-43), so on the province map in scroll mode the pointer is always one of the three. **In Gaius** with the original's pointer (`Settings::cursor`): on the province map with a command up, over the map, the dashed frame for a building command and `0x2E` / `0x2F` while an order waits for its Cohort / its destination or army (`viewer::original_pointer_frame`, `apps/viewer/overlays.hpp`). Drawn at the pointer, as the routine puts it at `DS:0x6D5E`/`0x6D5C`. DEFINITIVE for the routine; a capture of the frames in the running game was not taken.
+
+### 54.7 Whether a message's two lines are centred
+
+They are not centred by the code: `0x279AC` writes each 28-character line at x = 16 through `100F:142C`, which copies the characters and advances a fixed 8 pixels each (6 for MINIFONT), a space included. What centring there is comes from the spaces inside the 60-character records ("  Barbarians are approaching        your highway."). Gaius's `draw_message_box` takes the same 28 characters from 0 and 30 and draws them at the same fixed pitch. DEFINITIVE; no change.
