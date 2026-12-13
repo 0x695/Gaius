@@ -105,7 +105,7 @@ enum class PlacementKind {
     MultiCell,
     // Drag-built, one cell per call (road/wall/plaza/clear-area): the tile
     // written depends on the cell's neighbours rather than a fixed seed.
-    // place() refuses these; use place_road / place_wall / place_plaza /
+    // place() refuses these; use place_road / place_wall / place_tower / place_plaza /
     // clear_area below (transcribed 2026-09-13).
     DragAutoTiled,
     // The seed tile depends on a player choice (Forum: 8 grades, Workshop:
@@ -264,6 +264,17 @@ bool place_wall(model::CityMap& city, DragState& drag, int x, int y);
 // Plaza (0x15098): paves an existing road piece (0x36-0x43) by setting its
 // 7BB4 bit 0x10. The renderer and the land value handlers both read that bit.
 bool place_plaza(model::CityMap& city, int x, int y);
+
+// Tower (command 8, 0x1483F; transcribed 2026-12-12, dispatch findings section 52). Not a building on open ground:
+// it turns the wall piece under the pointer into its tower, 0x92 -> 0x9E and 0x93 -> 0x9F (the straight pieces,
+// horizontal and vertical), 0x96 -> 0x9A, 0x97 -> 0x9B, 0x98 -> 0x9C and 0x99 -> 0x9D (the four corners). Any other
+// tile -- open ground, a gate, a T or crossing piece 0xB3-0xB7, a tower already -- sets the failure flag DS:0x6D0A
+// and nothing is charged. The neighbours are not re-tiled and 7BB4 is untouched; the wall's own re-tiling
+// (kWallRules) already knows the towers. The engine calls the build routine every frame the left button is held, so
+// a drag along a wall raises a tower on every piece it crosses, at 10 Dn each (3496:1548[8]).
+// tower_form gives a wall piece's tower, 0 for anything else.
+uint8_t tower_form(uint8_t wall_tile);
+bool place_tower(model::CityMap& city, int x, int y);
 
 // Clear Area (0x12B79). Crossings revert to water (0x82/0x8A -> 0x4A,
 // 0x5E/0x72 -> 0x56, 0x86/0x8E -> 0x5A); 0x27-0x49 and 0x92-0xC9 become open

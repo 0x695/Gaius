@@ -189,6 +189,7 @@ add_library(gaius_ui STATIC
   ui/interface.cpp
   ui/buttons.cpp
   ui/options_screen.cpp
+  ui/start_screen.cpp
   ui/forum_screens.cpp
   ui/toolbar.cpp
   ui/panel.cpp

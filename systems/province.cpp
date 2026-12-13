@@ -166,7 +166,7 @@ int try_step(CityState& s, Rec& a, int dir, const std::array<uint8_t, 140>& clas
     a.setb(kFollowY, (y >> 4) + dy);
     a.setw(kBlockedCell, next);
     a.setb(kStatus, a.b(kStatus) | kBlocked);
-    a.setb(kBlockedClass, (v >= 2 && v <= 8) ? (1 << (v - 2)) : 0);  // 0x26A8F
+    a.setb(kBlockedClass, actors::blocked_class(v));  // 0x26A8F
     return 0;
 }
 

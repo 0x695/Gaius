@@ -240,6 +240,7 @@ struct Game {
             case CommandId::Road: placed = construction::place_road(state.city, drag, x, y); break;
             case CommandId::ReservoirPipe: placed = construction::place_pipe(state.city, drag, x, y); break;
             case CommandId::Wall: placed = construction::place_wall(state.city, drag, x, y); break;
+            case CommandId::Tower: placed = construction::place_tower(state.city, x, y); break;
             case CommandId::Plaza: placed = construction::place_plaza(state.city, x, y); break;
             case CommandId::ClearArea: placed = construction::clear_area(state, sim.random, x, y); break;
             case CommandId::Forum: placed = construction::place_forum(state, forum_grade, x, y); break;
