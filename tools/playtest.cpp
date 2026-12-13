@@ -16,6 +16,11 @@
 // PT_NO_TRIBUNE (never touch the Tribune's duties or the welfare: what an unattended new game is like; with PT_ASSIST the
 // viewer's Tribune: Automatic, apps/viewer/tribune_assist.hpp, does it), PT_PROVINCE, PT_GRADES, PT_HOUSES, PT_TAX, PT_ITAX, PT_UNEMP, PT_MARGIN, PT_PROVINCE_AFTER, PT_ORACLE_AFTER, PT_RANK,
 // PT_SAVE_DIR (milestone saves for the viewer), PT_CHAOS=<seed> [PT_CHAOS_N, PT_CHAOS_GENTLE] (random clicks on top).
+// Water: each block of houses gets a Fountain with its own Reservoir on the nearest water, piped by the rules place_pipe
+// transcribes (no branches, roads crossed only under a straight piece, a reservoir not beside a pipe), checked on a copy
+// with fountain_supply before anything is paid for; blocks no route reaches get wells (PT_WELLS_ONLY: wells everywhere,
+// PT_WELL_STEP). Spare money: PT_PAVE_KEEP (funds kept back before plazas are laid beside the houses, default 6000),
+// PT_CREDIT_CAP (the most the culture and province earmarks hold back, default 2000), PT_IND (which strips are the workshops'; default 1, one strip, which leaves more house ground).
 
 #include <algorithm>
 #include <array>
@@ -633,7 +638,7 @@ struct Bot {
         return k;
     }
     static bool industry_strip(int k) {
-        static const int mode = std::getenv("PT_IND") ? std::atoi(std::getenv("PT_IND")) : 2;
+        static const int mode = std::getenv("PT_IND") ? std::atoi(std::getenv("PT_IND")) : 1;
         if (mode == 0) return k % 3 == 2;
         if (mode == 1) return k == 2;
         if (mode == 2) return k == 2 || k == 6;
@@ -801,6 +806,8 @@ struct Bot {
         }
         // the fountains' ground: their cells, their pipes, and the wells they make unnecessary
         apply_water_roles();
+        for (const Pt& p : released)
+            if (role[p.y][p.x] == 'u' || role[p.y][p.x] == 'U' || role[p.y][p.x] == 'p') role[p.y][p.x] = 'h';
         // queues
         house_queue.clear();
         oracle_queue.clear();
@@ -1300,6 +1307,25 @@ struct Bot {
             }
         }
         return n;
+    }
+    // Once the plan is full and the forums are all there (30 is the most the game allows), the forum and prefecture
+    // slots nobody will use are house ground.
+    std::vector<Pt> released;
+    bool release_slots() {
+        const auto c = count();
+        if (RW < max_RW || c.forums < 30) return false;
+        const bool prefectures_too = prefectures_wanted(c) <= prefectures_built;
+        int n = 0;
+        for (int y = 0; y < model::kCityH; ++y)
+            for (int x = 0; x < model::kCityW; ++x) {
+                const char r = role[y][x];
+                if (!(r == 'u' || r == 'U' || (prefectures_too && r == 'p')) || !grass(s, x, y)) continue;
+                role[y][x] = 'h';
+                released.push_back({x, y});
+                house_queue.push_back({x, y});
+                ++n;
+            }
+        return n > 0;
     }
     bool house_cell_free() const {
         for (const Pt& p : house_queue)
@@ -1923,14 +1949,15 @@ struct Bot {
     struct Counts {
         int house_cells = 0, units_now = 0, units_potential = 0;
         int markets = 0, forums = 0, workshops = 0, oracles = 0, schools = 0, theaters = 0, coliseums = 0,
-            hippodromes = 0;
+            hippodromes = 0, heavy = 0;
         int religion = 0, entertainment = 0;  // the culture points, as administration::culture_year counts them
         int road_cells = 0;
     };
 
     Counts count() const {
         Counts c;
-        int market_cells = 0, oracle_cells = 0, school_cells = 0, theater_cells = 0, coliseum_cells = 0, hippo_cells = 0;
+        int market_cells = 0, oracle_cells = 0, school_cells = 0, theater_cells = 0, coliseum_cells = 0, hippo_cells = 0,
+            heavy_cells = 0;
         for (int y = 0; y < model::kCityH; ++y)
             for (int x = 0; x < model::kCityW; ++x) {
                 const uint8_t t = s.city.tile[y][x];
@@ -1948,6 +1975,8 @@ struct Bot {
                     c.religion += 9;
                 } else if (t == 0xF4) {
                     ++market_cells;
+                } else if (t == 0xF3) {
+                    ++heavy_cells;
                 } else if (t == 0xEC || t == 0xED) {
                     ++school_cells;
                 } else if (t == 0xF0) {
@@ -1962,6 +1991,7 @@ struct Bot {
                 }
             }
         c.markets = market_cells / 4;
+        c.heavy = heavy_cells / 16;
         c.oracles = oracle_cells / 2;
         c.schools = school_cells / 4;
         c.theaters = theater_cells / 2;
@@ -1975,7 +2005,7 @@ struct Bot {
     // The monthly jobs sum of the economy step (0x28694), in population units; the multiplier is the saved yearly average.
     int jobs_units(const Counts& c) const {
         const int mult = gw(s, 0x6BE8) / 4 + 1;
-        return (c.workshops * 20 + c.markets * 12) * mult + c.forums * 30;
+        return (c.workshops * 20 + c.heavy * 30 + c.markets * 12) * mult + c.forums * 30;
     }
     // The share of the population (as it will be once the houses have grown) with no work, net of the conscripts.
     double unemployment_if(const Counts& c) const {
@@ -2101,6 +2131,30 @@ struct Bot {
         return c.workshops;
     }
 
+    // Heavy Industry (300 Dn, 4 x 4): the step-101 jobs sum counts each one as 30 jobs times the workshops' multiplier
+    // (0x28694, DS:0x6BEA), and there is no limit of 30 on it; but it holds the land value to 2 within four cells
+    // (apply_heavy_industry's ceiling), so it goes on the culture ground with no house ground within five.
+    int heavy_industry(const Counts& c) {
+        if (c.workshops < 30 && slot_left(workshop_queue, 3, 3)) return 0;  // workshops first: cheaper, and they pay tax
+        const int cost = economy::kConstructionCost[static_cast<size_t>(CommandId::HeavyIndustry)];
+        if (funds() < cost + reserve_funds()) return 0;
+        for (const Pt& p : culture_cells) {
+            bool ok = true;
+            for (int dy = -5; dy <= 8 && ok; ++dy)
+                for (int dx = -5; dx <= 8 && ok; ++dx) {
+                    const int x = p.x + dx, y = p.y + dy;
+                    if (!in_city(x, y)) continue;
+                    const bool inside = dx >= 0 && dx < 4 && dy >= 0 && dy < 4;
+                    if (inside && !culture_region[static_cast<size_t>(y)][static_cast<size_t>(x)]) ok = false;
+                    const uint8_t t = s.city.tile[y][x];
+                    if (role[y][x] == 'h' || role[y][x] == 'w' || role[y][x] == 'f' || (t >= 0xC8 && t <= 0xD7)) ok = false;
+                }
+            if (!ok || !construction::can_place(s.city, CommandId::HeavyIndustry, p.x, p.y)) continue;
+            return put(CommandId::HeavyIndustry, p.x, p.y, "heavy industry") ? 1 : 0;
+        }
+        return 0;
+    }
+
     // One batch of jobs. `exhausted` is set when no slot of any kind is left in reach (the ring has to grow), as opposed
     // to a slot that could not be paid for.
     int add_jobs(const Counts& c, bool& exhausted) {
@@ -2110,6 +2164,7 @@ struct Bot {
         if (n == 0) n = markets_n(1, reach);
         if (n == 0 && c.forums < 30) n = more_forums(1, reach);
         if (n == 0 && c.workshops < 30) n = workshops_n(1, reach);
+        if (n == 0) n = heavy_industry(c);
         exhausted = n == 0 && !(c.workshops < 30 && slot_left(workshop_queue, 3, 3)) &&
                     !(c.forums < 30 && slot_left(forum_queue, 2, 2)) && !slot_left(market_queue, 2, 2);
         if (exhausted) exhausted = false;  // house ground can always be given over to a market
@@ -2159,6 +2214,11 @@ struct Bot {
                 did = add_houses(4);
                 room -= did * per_cell;
                 exhausted = did == 0 && !house_cell_free();
+                if (exhausted && release_slots()) {
+                    exhausted = false;
+                    did = add_houses(4);
+                    room -= did * per_cell;
+                }
             } else if (did == 0) {
                 break;  // the plebs for more upkeep aren't there yet
             }
@@ -2166,6 +2226,7 @@ struct Bot {
                 std::printf("   grow: forums %d/%d unemployment %.2f room %.1f did %d exhausted %d funds %d floor %d", c.forums, forums_wanted(c), unemployment_if(c), room, did, (int)exhausted, funds(), floor_funds), std::putchar(10);
             if (did == 0) {
                 if (!exhausted) break;  // slots there, but no money for them
+                if (release_slots()) continue;
                 ++failures;
                 // the plan is full: widen it, a wider city needs more forums to carry the network to its edges
                 if (RW < max_RW) {
@@ -2377,6 +2438,43 @@ struct Bot {
         return years_to_peace <= culture_lead_years || years_in() >= 8;
     }
 
+    // Money the city cannot use otherwise (Rome takes 60 % of a profit while the funds are over 500, and they stop at 25000)
+    // goes into plazas: a paved road piece adds a point of land value to the cells beside it (apply_tile_36_3b reads the
+    // 0x10 bit place_plaza sets), and a tenement (0xCB) needs more than 4 to pair into the bigger houses that hold twice the
+    // people -- which is what Prosperity's population cap counts. Road pieces beside the houses lowest in land value first.
+    int pave_for_houses() {
+        static const int keep = std::getenv("PT_PAVE_KEEP") ? std::atoi(std::getenv("PT_PAVE_KEEP")) : 6000;
+        const int cost = economy::kConstructionCost[static_cast<size_t>(CommandId::Plaza)];
+        int budget = (funds() - keep - reserve_funds()) / std::max(1, cost);
+        if (budget <= 0) return 0;
+        budget = std::min(budget, 60);
+        struct Cand {
+            int score, x, y;
+        };
+        std::vector<Cand> cands;
+        for (int y = 1; y < model::kCityH - 1; ++y)
+            for (int x = 1; x < model::kCityW - 1; ++x) {
+                const uint8_t t = s.city.tile[y][x];
+                if (t < 0x36 || t > 0x3B || (s.city.operational_state[y][x] & 0x10)) continue;
+                int score = 0;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const uint8_t h = s.city.tile[y + dy][x + dx];
+                        if (h < 0xC8 || h > 0xD7) continue;
+                        const int lv = static_cast<int8_t>(s.city.land_value[y + dy][x + dx]);
+                        score += h <= 0xCB ? (lv >= 2 && lv <= 4 ? 10 : 3) : (h <= 0xD0 ? 2 : 1);
+                    }
+                if (score > 0) cands.push_back({score, x, y});
+            }
+        std::stable_sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
+        int n = 0;
+        for (const Cand& c : cands) {
+            if (n >= budget) break;
+            if (put(CommandId::Plaza, c.x, c.y, "plazas")) ++n;
+        }
+        return n;
+    }
+
     void act() {
         if (stage == 0) return setup();
         // what costs nothing, every month
@@ -2397,6 +2495,11 @@ struct Bot {
         const double free_funds = std::max(0, funds() - reserve - static_cast<int>(credit_province + credit_culture));
         if (province_active(c)) credit_province += share_province * free_funds;
         if (culture_active(c)) credit_culture += share_culture_now() * free_funds;
+        // Earmarks never need more than a few buildings' worth: an unspent one (no site left for an oracle, a province
+        // finished but for a stretch it cannot reach) must not hold back the money that rebuilds what fire and invaders took.
+        static const double credit_cap = std::getenv("PT_CREDIT_CAP") ? std::atof(std::getenv("PT_CREDIT_CAP")) : 2000.0;
+        credit_culture = std::min(credit_culture, credit_cap);
+        credit_province = std::min(credit_province, credit_cap);
         if (!province_active(c)) credit_province = 0;
         if (!culture_active(c)) credit_culture = 0;
         if (province_active(c) && credit_province >= 30) {
@@ -2421,6 +2524,7 @@ struct Bot {
         // the rest of the money grows the city
         const int floor_funds = reserve + static_cast<int>(credit_province + credit_culture);
         if (funds() > floor_funds + 30) grow(floor_funds);
+        pave_for_houses();
         tribune();  // the duties for what has just been built
         // a stall: money in hand and nothing built for a year
         {
