@@ -338,6 +338,22 @@ inline void draw_minimap(std::vector<uint8_t>& rgb, int w, int h, const model::C
 // Fountain, Wall, Tower) shows POINTERS frame 1, the dashed frame; any other shows that tile's one picture -- a frame
 // of HOUSES.PL8 (tile - 0xC8) from 0xC8 up, of HOUSES2.PL8 below -- with its top left `rise` pixels above the cell.
 // The cost is written at the cell's left, two rows down, in the large font.
+// The POINTERS frame the pointer routine 1F6F:159F draws when it does not draw a preview tile's picture: frame 0 (the
+// arrow) in command mode (DS:0x6CAC = 0); in scroll mode by DS:0x6CA8, the Cohort order's stage -- 0 the dashed frame
+// (1), 1 "click a Cohort" (0x2E, set by the Halt, Patrol, Attack and Go Home buttons 0x17B5A-0x17BDA and again after
+// each order), 2 "click where it goes" (0x2F, set once the Cohort is picked, 0x157B1 / 0x158D9 / 0x15A86 / 0x15B43).
+// Any other stage keeps the arrow. Every province command sets DS:0x6D12 to 0, so on the province map this is always
+// the frame drawn (findings section 52). DEFINITIVE.
+inline int original_pointer_frame(bool scroll_mode, int order_stage) {
+    if (!scroll_mode) return 0;
+    switch (order_stage) {
+        case 0: return 1;
+        case 1: return 0x2E;
+        case 2: return 0x2F;
+        default: return 0;
+    }
+}
+
 struct GhostSeed {
     int tile = 0;  // 0: the dashed frame
     int rise = 0;

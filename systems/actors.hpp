@@ -84,6 +84,23 @@ inline constexpr int kBlockedCell = 0x1A, kBlockedClass = 0x1E, kAge = 0x1F, kBl
 inline constexpr int kContact = 0x26, kTimer = 0x28, kState = 0x31;
 }  // namespace field
 
+// 0x26A8F: the obstacle class a blocked step records in +0x1E, from the walk table's value v. A jump table at
+// 0x26B2C for v = 2..9: 1, 2, 4, 8, 0x10, then 0 for 7, 0x20 for 8 and 0x40 for 9; anything else 0. DEFINITIVE.
+// (Not 1 << (v - 2): 7 has no class, and 8 and 9 are the province's roads and highways, the classes the march's
+// "approaching your roads" and "approaching your highway" wrecks test -- findings section 52.)
+inline uint8_t blocked_class(uint8_t v) {
+    switch (v) {
+        case 2: return 0x01;
+        case 3: return 0x02;
+        case 4: return 0x04;
+        case 5: return 0x08;
+        case 6: return 0x10;
+        case 8: return 0x20;
+        case 9: return 0x40;
+        default: return 0;
+    }
+}
+
 // Status bits (+0x17).
 inline constexpr uint8_t kStatusStopped = 0x01;  // arrived, or boxed in (0x26BB0)
 inline constexpr uint8_t kStatusShared = 0x02;   // another walker was already on the cell

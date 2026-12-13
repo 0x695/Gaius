@@ -136,9 +136,9 @@ const std::vector<BarButton>& original_bar_page(int page) {
         // DS:0x1178 -- 0x28, Gaius's file screen, is the save and load button
         {go(C::GoToProvince, 21), go(C::GoToForum, 6), BarButton{BarKind::Files, C::NoAction, 51, 0, true},
          go(C::Maps, 33), tool(C::ClearArea, 5), tool(C::Housing, 9), tool(C::BathHouses, 22), turn(52, 1), turn(53, 2)},
-        // DS:0x11BA -- the city's Tower re-tiles walls by their neighbours (findings section 18), not transcribed yet
+        // DS:0x11BA
         {back, tool(C::Road, 7), tool(C::Plaza, 19), tool(C::ReservoirPipe, 8), tool(C::Well, 11), tool(C::Fountain, 12),
-         tool(C::Wall, 10), tool(C::Tower, 16, false), tool(C::Barracks, 14), tool(C::Prefecture, 17), tool(C::Forum, 18)},
+         tool(C::Wall, 10), tool(C::Tower, 16), tool(C::Barracks, 14), tool(C::Prefecture, 17), tool(C::Forum, 18)},
         // DS:0x11FC
         {back, tool(C::Temple, 23), tool(C::Hospital, 30), tool(C::School, 32), tool(C::Oracle, 31),
          tool(C::HeavyIndustry, 20), tool(C::Market, 34), tool(C::Workshop, 27), tool(C::Theater, 24),

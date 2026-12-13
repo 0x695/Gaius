@@ -79,6 +79,7 @@
 #include "ui/buttons.hpp"
 #include "ui/forum_screens.hpp"
 #include "ui/options_screen.hpp"
+#include "ui/start_screen.hpp"
 #include "ui/interface.hpp"
 #include "ui/maps_screen.hpp"
 #include "ui/name_entry.hpp"
@@ -1923,6 +1924,99 @@ void test_construction_pipes_real_saves() {
         CHECK(identical == static_cast<int>(pipes.size()) && refused == 0 && others_changed == 0);
     }
     CHECK(reservoirs > 0);
+}
+
+// The Tower (command 8, 0x1483F): a wall piece becomes its tower; anything else is refused.
+void test_construction_tower() {
+    std::printf("test_construction_tower (the Tower handler on wall pieces)\n");
+    using namespace gaius::systems::construction;
+    CHECK(placement_spec(CommandId::Tower).kind == PlacementKind::DragAutoTiled);
+    auto f = fresh();
+    for (auto& row : f->city.tile) row.fill(0x1D);
+    // Every wall piece the handler names, and nothing else.
+    const std::pair<int, int> pieces[] = {{0x92, 0x9E}, {0x93, 0x9F}, {0x96, 0x9A},
+                                          {0x97, 0x9B}, {0x98, 0x9C}, {0x99, 0x9D}};
+    for (int t = 0; t < 256; ++t) {
+        int want = 0;
+        for (const auto& [wall, tower] : pieces)
+            if (t == wall) want = tower;
+        CHECK(tower_form(static_cast<uint8_t>(t)) == want);
+        f->city.tile[5][5] = static_cast<uint8_t>(t);
+        f->city.operational_state[5][5] = 0x23;
+        CHECK(place_tower(f->city, 5, 5) == (want != 0));
+        CHECK(f->city.tile[5][5] == (want != 0 ? want : t) && f->city.operational_state[5][5] == 0x23);
+    }
+    CHECK(!place_tower(f->city, -1, 0) && !place_tower(f->city, kCityW, 0));
+
+    // A wall run, then a tower on its west end: nothing else changes, and laying the wall on beside it keeps it.
+    for (auto& row : f->city.tile) row.fill(0x1D);
+    DragState drag;
+    for (int x = 10; x <= 12; ++x) CHECK(place_wall(f->city, drag, x, 10));
+    CHECK(f->city.tile[10][10] == 0x92 && f->city.tile[10][11] == 0x92 && f->city.tile[10][12] == 0x92);
+    CHECK(place_tower(f->city, 10, 10) && f->city.tile[10][10] == 0x9E);
+    CHECK(!place_tower(f->city, 10, 10));  // a tower already: refused, so not charged
+    CHECK(f->city.tile[10][11] == 0x92 && f->city.tile[10][12] == 0x92);
+    CHECK(place_wall(f->city, drag, 13, 10) && f->city.tile[10][10] == 0x9E && f->city.tile[10][13] == 0x92);
+    // A vertical run: its pieces are 0x93 and take 0x9F.
+    for (int y = 20; y <= 22; ++y) CHECK(place_wall(f->city, drag, 30, y));
+    CHECK(place_tower(f->city, 30, 21) && f->city.tile[21][30] == 0x9F);
+    CHECK(f->city.tile[20][30] == 0x93 && f->city.tile[22][30] == 0x93);
+    // A corner piece takes a corner tower.
+    CHECK(place_wall(f->city, drag, 40, 40) && place_wall(f->city, drag, 41, 40) && place_wall(f->city, drag, 40, 41));
+    const uint8_t corner = f->city.tile[40][40];
+    CHECK(corner >= 0x96 && corner <= 0x99);
+    CHECK(place_tower(f->city, 40, 40) && f->city.tile[40][40] == corner + 4);
+    // Ground, a gate and a T piece are refused.
+    CHECK(!place_tower(f->city, 50, 50));
+    f->city.tile[50][50] = 0x94;
+    CHECK(!place_tower(f->city, 50, 50));
+    f->city.tile[50][50] = 0xB3;
+    CHECK(!place_tower(f->city, 50, 50));
+}
+
+// Every tower in the real saves: the walls cleared to open ground and laid again in row order, then a tower raised
+// where the save has one, give back the save's grid cell for cell.
+void test_construction_towers_real_saves() {
+    std::printf("test_construction_towers_real_saves (walls and towers rebuilt from the real saves)\n");
+    std::string dir = test_assets_dir();
+    if (dir.empty()) { skip("GAIUS_TEST_ASSETS not set"); return; }
+    using namespace gaius::systems::construction;
+    const fs::path saves = fs::path(dir) / "gaius_test_saves";
+    if (!fs::exists(saves)) { skip("gaius_test_saves not found"); return; }
+    std::vector<fs::path> files;
+    for (const auto& e : fs::directory_iterator(saves))
+        if (e.is_regular_file() && e.file_size() == 57126) files.push_back(e.path());
+    std::sort(files.begin(), files.end());
+    int towers_total = 0;
+    for (const fs::path& p : files) {
+        CityState st = load(save::load(p.string()));
+        const auto saved = std::make_unique<CityMap>(st.city);
+        std::vector<std::pair<int, int>> walls, towers;
+        for (int y = 0; y < kCityH; ++y) {
+            for (int x = 0; x < kCityW; ++x) {
+                const uint8_t t = saved->tile[y][x];
+                const bool tower = t >= 0x9A && t <= 0x9F;
+                if (tower || t == 0x92 || t == 0x93 || (t >= 0x96 && t <= 0x99) || (t >= 0xB3 && t <= 0xB7)) {
+                    walls.push_back({x, y});
+                    st.city.tile[y][x] = 0x1D;
+                }
+                if (tower) towers.push_back({x, y});
+            }
+        }
+        if (towers.empty()) continue;
+        DragState drag;
+        int refused = 0;
+        for (const auto& [x, y] : walls) refused += !place_wall(st.city, drag, x, y);
+        for (const auto& [x, y] : towers) refused += !place_tower(st.city, x, y);
+        int changed = 0;
+        for (int y = 0; y < kCityH; ++y)
+            for (int x = 0; x < kCityW; ++x) changed += st.city.tile[y][x] != saved->tile[y][x];
+        std::printf("  %s: %zu wall cells, %zu towers rebuilt (refused %d, cells different %d)\n",
+                    p.filename().string().c_str(), walls.size(), towers.size(), refused, changed);
+        CHECK(refused == 0 && changed == 0);
+        towers_total += static_cast<int>(towers.size());
+    }
+    if (towers_total == 0) skip("no save with a tower");
 }
 
 // Forum (0x14D2F) and Workshop (0x15377), and removing their records on
@@ -4061,6 +4155,50 @@ void test_province_armies() {
         CHECK(st->empire.cells[10 * 40 + 11] == 0x7A && r[0x1E] == 0x10 && (r[0x17] & 8));
     }
 
+    // 0x26A8F's jump table (findings section 52): 7 has no class, 8 (roads) is 0x20 and 9 (highways) 0x40.
+    CHECK(actors::blocked_class(1) == 0 && actors::blocked_class(2) == 1 && actors::blocked_class(4) == 4);
+    CHECK(actors::blocked_class(6) == 0x10 && actors::blocked_class(7) == 0 && actors::blocked_class(8) == 0x20);
+    CHECK(actors::blocked_class(9) == 0x40 && actors::blocked_class(10) == 0);
+
+    // What an army does at a wall, a road, a highway and a gate across its way, with the draws that let it.
+    {
+        struct Case {
+            uint8_t tile;
+            int low7;
+            uint8_t blocked_class;
+            uint8_t after;
+            int messages;
+        };
+        const Case cases[] = {
+            {0x42, 0x0C, 0x04, 0x1D, 0},  // a wall piece: wrecked at 0x0B-0x0D
+            {0x42, 0x10, 0x04, 0x42, 0},  // ... and only then
+            {0x36, 0x16, 0x20, 0x1D, 1},  // a road: wrecked at 0x15-0x1F, "approaching your roads" at 0x15-0x18
+            {0x36, 0x1C, 0x20, 0x1D, 0},
+            {0x6D, 0x1C, 0x40, 0x1D, 1},  // a highway: wrecked at 0x19-0x1F with "approaching your highway"
+            {0x6D, 0x16, 0x40, 0x6D, 0},
+            {0x44, 0x16, 0x00, 0x44, 0},  // a gate: class 7, which nothing wrecks
+            {0x63, 0x21, 0x02, 0x1D, 0},  // a tower on a wall: only at 0x21
+        };
+        for (const Case& k : cases) {
+            auto st = fresh();
+            st->empire.cells[10 * 40 + 11] = k.tile;
+            const int a = actors::spawn(*st, province::kArmyType, 10, 10);
+            auto& r = st->objects[static_cast<size_t>(a)].raw;
+            r[0x31] = province::kMarch;
+            r[0x12] = 12;
+            r[0x13] = 10;
+            rnd.walk = 5;
+            rnd.low7 = k.low7;
+            int posted = 0;
+            province::Hooks hooks;
+            hooks.message = [&](const messages::Message&) { ++posted; };
+            province::update_actor(*st, rnd, 1, a, &hooks);
+            CHECK(r[0x1E] == k.blocked_class && (r[0x17] & 8));
+            CHECK(st->empire.cells[10 * 40 + 11] == k.after);
+            CHECK(posted == k.messages);
+        }
+    }
+
     // A patrolling Cohort sees an army within 64 px, attacks, and meets it.
     {
         auto st = fresh();
@@ -5891,6 +6029,77 @@ void test_options_screen() {
     CHECK(treasurer.pixels != rest);
 }
 
+void test_start_screen() {
+    std::printf("test_start_screen (0x27DDF start screen, DS:0x1472 buttons, vs capture)\n");
+    namespace ui = gaius::ui;
+    // The arrows' handlers (0x27F54-0x27F83): down is less money, the ends hold.
+    int level = 0, skill = 0;
+    ui::start_arrow(ui::kStartFundingUp, level, skill);
+    CHECK(level == 0);
+    for (int i = 0; i < 12; ++i) ui::start_arrow(ui::kStartFundingDown, level, skill);
+    CHECK(level == 9);
+    ui::start_arrow(ui::kStartFundingUp, level, skill);
+    CHECK(level == 8);
+    ui::start_arrow(ui::kStartDifficultyDown, level, skill);
+    CHECK(skill == 0);
+    for (int i = 0; i < 4; ++i) ui::start_arrow(ui::kStartDifficultyUp, level, skill);
+    CHECK(skill == 2);
+    ui::start_arrow(ui::kStartOk, level, skill);
+    CHECK(level == 8 && skill == 2);
+    // The table: seven records, Choose name and Load act on release, OK at once.
+    auto buttons = ui::start_buttons(false);
+    CHECK(buttons.size() == 7 && ui::start_buttons(true).size() == 9);
+    CHECK(buttons[ui::kStartChooseName].mode == ui::ButtonMode::Release &&
+          buttons[ui::kStartOk].mode == ui::ButtonMode::Momentary);
+    CHECK(ui::button_at(buttons, 12 * 16 + 4, 10 * 16 + 4) == ui::kStartOk);
+    CHECK(ui::button_at(buttons, 13 * 16 + 4, 4 * 16 + 4) == ui::kStartFundingUp);
+    {
+        // A click on OK fires it on the press, and its pressed frame lasts the start screen's 25.
+        ui::ButtonTracker t;
+        t.timer = ui::kStartButtonTimer;
+        ui::Pointer p{12 * 16 + 4, 10 * 16 + 4, true, false};
+        CHECK(ui::process_buttons(buttons, t, p) == ui::kStartOk);
+        CHECK(buttons[ui::kStartOk].state == ui::kStartButtonTimer);
+    }
+
+    std::string dir = test_assets_dir();
+    if (dir.empty()) { skip("GAIUS_TEST_ASSETS not set"); return; }
+    ui::InterfaceArt art;
+    try {
+        art = ui::load_interface_art(dir);
+    } catch (const gaius::formats::FormatError& e) {
+        skip(std::string("interface files: ") + e.what());
+        return;
+    }
+    const auto img = ui::compose_start_screen(art, 0, 0);
+    // Gaius's extras stay in the black band above the panel.
+    ui::StartExtras extras{"Tutorial Off", "Settings", false};
+    const auto with = ui::compose_start_screen(art, 0, 0, &extras);
+    size_t changed = 0, outside = 0;
+    for (size_t i = 0; i < img.pixels.size(); ++i)
+        if (img.pixels[i] != with.pixels[i]) {
+            ++changed;
+            if (i / 320 >= 32) ++outside;
+        }
+    CHECK(changed > 0 && outside == 0);
+    // Another level and difficulty change only the values' stones.
+    const auto other = ui::compose_start_screen(art, 9, 2);
+    size_t moved = 0;
+    for (size_t i = 0; i < img.pixels.size(); ++i) {
+        if (img.pixels[i] == other.pixels[i]) continue;
+        const int x = static_cast<int>(i % 320), y = static_cast<int>(i / 320);
+        const bool in_values = (y >= 0x40 && y < 0x50 && x >= 0xF0 && x < 0x120) ||
+                               (y >= 0x60 && y < 0x70 && x >= 0xF0 && x < 0x120) ||
+                               (y >= 0x40 && y < 0x60 && x >= 0x20 && x < 0xA0);
+        if (!in_values) ++moved;
+    }
+    CHECK(moved == 0);
+    const fs::path shot = fs::path(dir) / "gaius_test_screens" / "7489533-caesar-dos-creating-a-new-mission.png";
+    if (!fs::exists(shot)) { skip("start screen capture missing"); return; }
+    // Trivial, Easy: the capture is pixel for pixel the screen, but for the pointer over Load (x 205-224, y 146-166).
+    CHECK(compare_with_capture(img, art.palette, shot, {{204, 144, 22, 24}}) == 0);
+}
+
 void test_governor_dialogs() {
     std::printf("test_governor_dialogs (0x0BE7C requirements, 0x0C06A salary, 0x0C17D donation)\n");
     namespace ui = gaius::ui;
@@ -7521,9 +7730,9 @@ void test_ui_original_bar() {
     CHECK(bar.bar_page() == 1 && bar.index_of(CommandId::Road) == 1 && bar.index_of(CommandId::Temple) == -1);
     bar.show_command(CommandId::Housing);
     CHECK(bar.bar_page() == 0 && bar.index_of(CommandId::Housing) == 5);
-    // The Tower is shown but not available; the label row names a button.
+    // The Tower is shown and available (transcribed 2026-12-12); the label row names a button.
     bar.set_bar_page(1);
-    CHECK(bar.entry(7).command == CommandId::Tower && !bar.entry(7).available);
+    CHECK(bar.entry(7).command == CommandId::Tower && bar.entry(7).available);
     CHECK(std::string(bar.label(1)) == "Road" && std::string(bar.label(0)) == "Main Toolbar");
     bar.set_bar_page(0);
     CHECK(std::string(bar.label(0)) == "Go to Province" && std::string(bar.label(1)) == "Go to Forum");
@@ -7791,6 +8000,11 @@ void test_viewer_ghost() {
           vw::ghost_seed(C::Forum, 3, 0).rise == 0);
     CHECK(vw::ghost_seed(C::Workshop, 0, 0).tile == 0x18 && vw::ghost_seed(C::Workshop, 0, 3).tile == 0x18 &&
           vw::ghost_seed(C::Workshop, 0, 4).tile == 0x28 && vw::ghost_seed(C::Workshop, 0, 7).rise == 2);
+
+    // 1F6F:159F's own frames: the arrow in command mode; in scroll mode by the Cohort order's stage DS:0x6CA8.
+    CHECK(vw::original_pointer_frame(false, 0) == 0 && vw::original_pointer_frame(false, 2) == 0);
+    CHECK(vw::original_pointer_frame(true, 0) == 1 && vw::original_pointer_frame(true, 1) == 0x2E &&
+          vw::original_pointer_frame(true, 2) == 0x2F && vw::original_pointer_frame(true, 3) == 0);
 
     // A frame is drawn with its top left at the point, index 0 clear, each pixel `zoom` times as large.
     gaius::formats::PL8Frame frame;
@@ -8139,6 +8353,8 @@ int main() {
     test_construction_drag_rules();
     test_construction_pipes();
     test_construction_pipes_real_saves();
+    test_construction_tower();
+    test_construction_towers_real_saves();
     test_construction_forum_and_workshop();
     test_service_fountain_supply();
     test_service_events();
@@ -8218,6 +8434,7 @@ int main() {
     test_governor_dialogs();
     test_buttons();
     test_options_screen();
+    test_start_screen();
     test_campaign_new_game();
     test_ui_panel_pages();
     test_province_render_corpus();
