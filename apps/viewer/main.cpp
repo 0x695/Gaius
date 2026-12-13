@@ -81,6 +81,7 @@
 #include "gaius_version.hpp"
 #include "apps/viewer/original_intro_run.hpp"
 #include "apps/viewer/save_slots.hpp"
+#include "apps/viewer/test_script.hpp"
 #include "apps/viewer/save_view.hpp"
 #include "audio/game_audio.hpp"
 #include "apps/viewer/screens.hpp"
@@ -468,7 +469,11 @@ int main(int argc, char** argv) {
     // scripts/record_session.py gathers them beside the saves of a play session.
     std::string capture_dir;
     double capture_every = 5.0;
+    // --test-script FILE: input played into the running game as SDL events, for play-testing without a person
+    // (viewer::read_test_script); the events go through the same SDL queue and translate_event as a player's.
+    std::string test_script_path;
     for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--test-script") == 0 && i + 1 < argc) test_script_path = argv[++i];
         if (std::strcmp(argv[i], "--capture-dir") == 0 && i + 1 < argc) capture_dir = argv[++i];
         if (std::strcmp(argv[i], "--capture-every") == 0 && i + 1 < argc) capture_every = std::atof(argv[++i]);
         if ((std::strcmp(argv[i], "--test-tutorial") == 0 || std::strcmp(argv[i], "--test-tutorial-goal") == 0) &&
@@ -1372,6 +1377,7 @@ int main(int argc, char** argv) {
     // written under the name typed. `cancelled` only matters for a save, which Escape or the right button calls off.
     const auto finish_name_entry = [&](bool cancelled) {
         platform::set_text_entry(false);
+        toast_until = 0;  // "Type a name ..." is done with (it stood over the arrival's map and welcome before)
         if (name_save_slot >= 0) {
             const int slot = name_save_slot;
             name_save_slot = -1;
@@ -1398,7 +1404,7 @@ int main(int argc, char** argv) {
         name_entry.fresh = true;
         screen = Screen::NameEntry;
         platform::set_text_entry(true);
-        show_toast(ui::tr("Type a name, then press Enter"), 8000);
+        show_toast(ui::tr("Type a name, then press Enter or OK"), 8000);
     };
     auto apply_page_action = [&](int action) {
         namespace admin = systems::administration;
@@ -2574,6 +2580,10 @@ int main(int argc, char** argv) {
                 return;
             }
             if (screen == Screen::NameEntry) {
+                if (ui::name_ok_hit(lx, ly)) {
+                    finish_name_entry(false);  // Gaius's OK, as Enter
+                    return;
+                }
                 ui::name_click(name_entry, lx, ly);
                 return;
             }
@@ -2901,8 +2911,35 @@ int main(int argc, char** argv) {
         double pad_pointer_x = 0, pad_pointer_y = 0;
         bool pad_pointer_moved = false;
         bool click_latched = false;  // a left press this frame, even if the button is up again by the time it is polled
+        std::vector<viewer::ScriptStep> test_script;
+        size_t test_script_next = 0;
+        if (!test_script_path.empty()) {
+            test_script = viewer::read_test_script(test_script_path);
+            std::printf("--test-script: %zu step(s)\n", test_script.size());
+        }
         while (running) {
             SDL_Event event;
+            // --test-script: this frame's steps become SDL events (pictures are taken at the frame's end).
+            for (size_t k = test_script_next; k < test_script.size() && test_script[k].frame <= frame_count; ++k) {
+                if (k == test_script_next) test_script_next = k + 1;
+                const viewer::ScriptStep& st = test_script[k];
+                if (st.kind == viewer::ScriptStep::Shot) {
+                    test_script_next = k;  // taken below, after this frame is drawn
+                    break;
+                }
+                if (st.kind == viewer::ScriptStep::Quit) {
+                    running = false;
+                    continue;
+                }
+                int wx = 0, wy = 0;
+                window.logical_to_window(st.x, st.y, &wx, &wy);
+                // The polled interface buttons read SDL's own pointer (SDL_GetMouseState), which pushed events do
+                // not move: put it there too. (A script is meant for SDL_VIDEODRIVER=dummy, where nothing else moves.)
+                if (st.kind != viewer::ScriptStep::Key && st.kind != viewer::ScriptStep::Text)
+                    SDL_WarpMouseInWindow(window.sdl_window(), wx, wy);
+                for (const SDL_Event& e : viewer::script_events(st, wx, wy, SDL_GetWindowID(window.sdl_window())))
+                    SDL_PushEvent(const_cast<SDL_Event*>(&e));
+            }
             while (SDL_PollEvent(&event)) {
                 if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) click_latched = true;
                 if (event.type == SDL_KEYDOWN) {
@@ -4054,9 +4091,11 @@ int main(int argc, char** argv) {
                 const int text_w = font ? ui::game_text_width(line.c_str(), 1, *font) : ui::text_width(line.c_str(), 1);
                 const bool on_map = screen == Screen::City || screen == Screen::Province;
                 const int floor_y = on_map ? static_cast<int>((screen == Screen::Province ? pcam : cam).visible_h) : kLogicalH;
-                // Above the tutorial's goal line when that is showing.
-                const ui::Rect box = naming_on_touch ? ui::Rect{4, 2, text_w + 10, 12}
-                                                     : ui::Rect{4, floor_y - 14 - (tutorial_goal.empty() ? 0 : 14), text_w + 10, 12};
+                // On a map above the bar (and above the tutorial's goal line when that is showing); on any other screen
+                // at the top, where it cannot cover a page's buttons (an autosave's toast hid the promotion's Accept).
+                const ui::Rect box = naming_on_touch || !on_map
+                                         ? ui::Rect{4, 2, text_w + 10, 12}
+                                         : ui::Rect{4, floor_y - 14 - (tutorial_goal.empty() ? 0 : 14), text_w + 10, 12};
                 for (int y = box.y; y < box.y + box.h; ++y)
                     for (int x = box.x; x < box.x + box.w; ++x) {
                         if (x < 0 || y < 0 || x >= kLogicalW || y >= kLogicalH) continue;
@@ -4151,6 +4190,13 @@ int main(int argc, char** argv) {
             }
             last_frame_ms = SDL_GetTicks();
             if (quit_requested) running = false;
+            while (test_script_next < test_script.size() && test_script[test_script_next].frame <= frame_count &&
+                   test_script[test_script_next].kind == viewer::ScriptStep::Shot) {
+                const std::string& shot = test_script[test_script_next].text;
+                stbi_write_png(shot.c_str(), kLogicalW, kLogicalH, 3, frame.data(), kLogicalW * 3);
+                std::printf("--test-script: frame %d -> %s\n", frame_count, shot.c_str());
+                ++test_script_next;
+            }
             ++frame_count;
 
             if (screenshot_frames > 0 && frame_count >= screenshot_frames) {

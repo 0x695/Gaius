@@ -66,6 +66,8 @@ public:
     // current letterbox scaling/offset. Returns false if the point falls
     // in the letterbox padding (outside the logical content area).
     bool window_to_logical(int win_x, int win_y, int* logical_x, int* logical_y) const;
+    // The inverse: the window point at the middle of a logical pixel (scripted input, --test-script).
+    void logical_to_window(int logical_x, int logical_y, int* win_x, int* win_y) const;
 
     void physical_size(int* w, int* h) const;
 

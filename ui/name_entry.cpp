@@ -169,6 +169,10 @@ bool name_click(NameEntry& e, int x, int y) {
     return false;
 }
 
+bool name_ok_hit(int x, int y) {
+    return x >= kNameOkX && x < kNameOkX + kNameOkCols * 16 && y >= kNameOkY && y < kNameOkY + kNameOkRows * 16;
+}
+
 NameArt load_name_art(const std::string& dir) {
     NameArt art;
     art.blocks = formats::pl8::load(asset(dir, "P_BLOCKS.PL8"));
@@ -202,6 +206,14 @@ void compose_name_entry(const NameEntry& e, const NameArt& art, std::vector<uint
         draw_game_text(rgb, 320, 200, 0x44 + i * 16, 0x64, text, 1, art.font);
     }
     draw_game_text(rgb, 320, 200, 0x44 + e.cursor * 16, 0x69, "-", 1, art.font);
+    // Gaius's OK (name_ok_hit): a plain framed panel in the same frames, the button, the word.
+    for (int r = 0; r < kNameOkRows; ++r)
+        for (int c = 0; c < kNameOkCols; ++c)
+            put_frame(rgb, art,
+                      (r == 0 ? 0 : r == kNameOkRows - 1 ? 6 : 3) + (c == 0 ? 0 : c == kNameOkCols - 1 ? 2 : 1),
+                      kNameOkX + c * 16, kNameOkY + r * 16);
+    put_frame(rgb, art, 0x1D, kNameOkX + 16, kNameOkY + 16);
+    draw_game_text(rgb, 320, 200, kNameOkX + 36, kNameOkY + 20, "OK", 1, art.font);
 }
 
 }  // namespace gaius::ui
