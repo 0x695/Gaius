@@ -369,7 +369,7 @@ Cheat - add 1000 Dn = Triche - ajouter 1000 Dn
 Ten Cohorts is the most a province has = Une province a dix cohortes au plus
 
 Saved = Sauvegarde faite
-Type a name, then press Enter = Tape un nom, puis Entree
+Type a name, then press Enter or OK = Tape un nom, puis Entree ou OK
 Best goods here = Le mieux ici
 Give each different goods, from the best named above. = Donne a chacun un produit different, parmi les meilleurs ci-dessus.
 Go to Forum shows your advisors. With the Treasurer, keep the people's tax at 6 percent and the industry tax at 5 - no higher. = Aller au Forum montre tes conseillers. Chez le Tresorier, garde l'impot du peuple a 6 pour cent et celui de l'industrie a 5 - pas plus.

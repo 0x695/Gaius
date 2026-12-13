@@ -189,4 +189,9 @@ bool Window::window_to_logical(int win_x, int win_y, int* logical_x, int* logica
     return true;
 }
 
+void Window::logical_to_window(int logical_x, int logical_y, int* win_x, int* win_y) const {
+    *win_x = viewport_x_ + (logical_x * viewport_w_ + viewport_w_ / 2) / logical_w_;
+    *win_y = viewport_y_ + (logical_y * viewport_h_ + viewport_h_ / 2) / logical_h_;
+}
+
 }  // namespace gaius::platform

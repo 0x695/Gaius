@@ -5677,6 +5677,13 @@ void test_name_entry() {
     CHECK(gaius::ui::name_click(e, 15 * 16 + 3, 7 * 16 + 3) && e.name[11] == '@');
     CHECK(gaius::ui::name_click(e, 0x40 + 3 * 16 + 5, 0x68) && e.cursor == 3);
     CHECK(!gaius::ui::name_click(e, 2 * 16, 5 * 16));
+    // Gaius's OK panel: above the dialog's right end, clear of the arrows, the name and the dialog itself.
+    CHECK(gaius::ui::name_ok_hit(0xD0 + 4, 0x20 + 4) && gaius::ui::name_ok_hit(0xC0, 0x10));
+    CHECK(!gaius::ui::name_ok_hit(0xC0 + 5 * 16, 0x20) && !gaius::ui::name_ok_hit(0xD0, 0x40));
+    bool ok_over_dialog = false;
+    for (int x = 0; x < 320; x += 4)
+        for (int y = 0x40; y < 0x90; y += 4) ok_over_dialog = ok_over_dialog || gaius::ui::name_ok_hit(x, y);
+    CHECK(!ok_over_dialog);
 
     // The saved name.
     auto st = std::make_unique<CityState>(gaius::model::blank_state());

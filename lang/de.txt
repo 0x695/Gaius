@@ -369,7 +369,7 @@ Cheat - add 1000 Dn = Cheat - 1000 Dn dazu
 Ten Cohorts is the most a province has = Mehr als zehn Kohorten hat keine Provinz
 
 Saved = Gespeichert
-Type a name, then press Enter = Namen tippen, dann Enter
+Type a name, then press Enter or OK = Namen tippen, dann Enter oder OK
 Best goods here = Beste Waren
 Give each different goods, from the best named above. = Gib jeder andere Waren, von den besten oben.
 Go to Forum shows your advisors. With the Treasurer, keep the people's tax at 6 percent and the industry tax at 5 - no higher. = Zum Forum zeigt deine Berater. Halte beim Schatzmeister die Volkssteuer bei 6 Prozent und die Gewerbesteuer bei 5 - nicht mehr.
