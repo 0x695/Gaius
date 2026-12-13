@@ -24,6 +24,8 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 - The name dialog has an OK button, for a mouse or a finger.
 - On the province map, the original's pointer shows which stage a Cohort's order is at (pick a Cohort, then its target).
 - The playtest bot pipes water from a reservoir on the nearest lake to each fountain, and its career reaches Caesar again with its default settings.
+- The province map has the original's minimap at the top left, and its title plaque names the command under the pointer.
+- The city and the province open where the save left them.
 
 ### Changed
 - Releases are for Windows and the browser only. The Linux, Steam Deck and Android packages are paused: no release carries them, though their code is kept and Linux still builds from source.
@@ -38,6 +40,8 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 - W, A, S and D no longer scroll the map (S is the original's key for the Tribune); the arrow keys, the mouse at the edge and a middle-drag do.
 
 ### Fixed
+- On the province map, the spots where armies appear are drawn as the original draws them (water or grass), not as black squares.
+- The city's minimap follows the original's rule for water and its colours, and both minimaps hide while a message or the new year's banner shows.
 - A barbarian army on the province map read walls, gates and the Imperial Highway wrongly: a road made it announce the highway, highways could never be wrecked and gates were wrecked like roads. It now follows the original.
 - Messages answer the buttons as in the original: a left click dismisses one, a right click goes to its place.
 - The name toast no longer stays on screen after the dialog closes, and toasts no longer cover a page's buttons.
