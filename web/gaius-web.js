@@ -336,9 +336,35 @@ var Module = (function () {
 
   function saveNames() { return listDir(SAVES).filter((n) => /\.sav$/i.test(n)); }
 
+  // The slots' names (apps/viewer/save_slots.hpp): "N = name" lines in names.txt beside the saves, since the save files
+  // are the original's and have no room for one.
+  const NAMES = 'names.txt';
+  function readSlotNames() {
+    try {
+      return parseSlotNames(Module.FS.readFile(SAVES + '/' + NAMES, { encoding: 'utf8' }));
+    } catch (e) {
+      return {};  // no names yet
+    }
+  }
+  function parseSlotNames(text) {
+    const names = {};
+    for (const line of text.split(/\r?\n/)) {
+      const m = /^(\d+) = (.*)$/.exec(line);
+      if (m && +m[1] >= 1 && +m[1] <= 8) names[+m[1]] = m[2].slice(0, 24);
+    }
+    return names;
+  }
+  function writeSlotNames(names) {
+    let text = '';
+    for (let i = 1; i <= 8; i++) if (names[i]) text += i + ' = ' + names[i] + '\n';
+    Module.FS.writeFile(SAVES + '/' + NAMES, text);
+  }
+
   function downloadSaves() {
     const files = saveNames().map((n) => ({ name: n, data: Module.FS.readFile(SAVES + '/' + n) }));
     if (!files.length) { alert('There are no saves yet. Save a game from the Forum first.'); return; }
+    // The slots' names go with them, so a backup taken back keeps them.
+    if (listDir(SAVES).includes(NAMES)) files.push({ name: NAMES, data: Module.FS.readFile(SAVES + '/' + NAMES) });
     download(makeZip(files), 'gaius-saves.zip');
     noteBackup();
     showSafety();
@@ -353,12 +379,14 @@ var Module = (function () {
   async function addSaves(fileList) {
     const FS = Module.FS;
     const items = [], added = [], skipped = [];
+    let backupNames = {};  // names.txt of a backup zip: slot number -> name
     for (const f of fileList) {
       try {
         if (/\.zip$/i.test(f.name)) {
           for (const e of await zipEntries(f)) {
             const base = e.path.split(/[\\/]/).pop();
             if (/\.sav$/i.test(base)) items.push({ name: base, data: await e.read() });
+            else if (base.toLowerCase() === NAMES) backupNames = parseSlotNames(new TextDecoder().decode(await e.read()));
           }
         } else {
           items.push({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) });
@@ -383,6 +411,14 @@ var Module = (function () {
       if (!name) { skipped.push(it.name + ' (all eight slots are full)'); continue; }
       FS.writeFile(SAVES + '/' + name, it.data);
       taken.add(name);
+      // A slot's name comes back with it, into whichever slot it took.
+      const from = /^CAESAR0([1-8])\.SAV$/.exec(it.name.toUpperCase()), to = /^CAESAR0([1-8])\.SAV$/.exec(name);
+      if (to) {
+        const names = readSlotNames();
+        if (from && backupNames[+from[1]]) names[+to[1]] = backupNames[+from[1]];
+        else delete names[+to[1]];
+        writeSlotNames(names);
+      }
       added.push(it.name === name ? name : it.name + ' as ' + name);
     }
     await persist();

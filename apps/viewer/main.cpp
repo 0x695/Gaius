@@ -2933,6 +2933,10 @@ int main(int argc, char** argv) {
                 }
                 int wx = 0, wy = 0;
                 window.logical_to_window(st.x, st.y, &wx, &wy);
+                // The polled interface buttons read SDL's own pointer (SDL_GetMouseState), which pushed events do
+                // not move: put it there too. (A script is meant for SDL_VIDEODRIVER=dummy, where nothing else moves.)
+                if (st.kind != viewer::ScriptStep::Key && st.kind != viewer::ScriptStep::Text)
+                    SDL_WarpMouseInWindow(window.sdl_window(), wx, wy);
                 for (const SDL_Event& e : viewer::script_events(st, wx, wy, SDL_GetWindowID(window.sdl_window())))
                     SDL_PushEvent(const_cast<SDL_Event*>(&e));
             }
@@ -4087,9 +4091,11 @@ int main(int argc, char** argv) {
                 const int text_w = font ? ui::game_text_width(line.c_str(), 1, *font) : ui::text_width(line.c_str(), 1);
                 const bool on_map = screen == Screen::City || screen == Screen::Province;
                 const int floor_y = on_map ? static_cast<int>((screen == Screen::Province ? pcam : cam).visible_h) : kLogicalH;
-                // Above the tutorial's goal line when that is showing.
-                const ui::Rect box = naming_on_touch ? ui::Rect{4, 2, text_w + 10, 12}
-                                                     : ui::Rect{4, floor_y - 14 - (tutorial_goal.empty() ? 0 : 14), text_w + 10, 12};
+                // On a map above the bar (and above the tutorial's goal line when that is showing); on any other screen
+                // at the top, where it cannot cover a page's buttons (an autosave's toast hid the promotion's Accept).
+                const ui::Rect box = naming_on_touch || !on_map
+                                         ? ui::Rect{4, 2, text_w + 10, 12}
+                                         : ui::Rect{4, floor_y - 14 - (tutorial_goal.empty() ? 0 : 14), text_w + 10, 12};
                 for (int y = box.y; y < box.y + box.h; ++y)
                     for (int x = box.x; x < box.x + box.w; ++x) {
                         if (x < 0 || y < 0 || x >= kLogicalW || y >= kLogicalH) continue;
