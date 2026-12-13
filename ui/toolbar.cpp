@@ -227,6 +227,41 @@ static const char* province_command_label(int id) {
     }
 }
 
+const char* const kPlaqueNames[kPlaqueNameCount] = {
+    " No action      ", " Main Toolbar   ", " Clear Area     ", " Go to Forum    ", "   Road         ",
+    " Resevoir\\pipe  ", "  Maps          ", "  Wall          ", "  Tower         ", "  Well          ",
+    " Fountain       ", " Housing        ", "  Forum         ", "  Temple        ", "Bath Houses     ",
+    " Hospital       ", "  School        ", " Oracle         ", " Career         ", "Go to Province  ",
+    " Theater        ", " Coliseum       ", "Hippodrome      ", "  Plaza         ", " Barracks       ",
+    "Prefecture      ", "Heavy Industry  ", " Market         ", " Workshop       ", "  Fort          ",
+    "  Halt          ", "Cohort Patrol   ", "Cohort Attack   ", "Cohort Go Home  ", "Cohort Go Home  ",
+    "Clear Area      ", "Provincial road ", "Great Wall      ", "Infrastructure  ", "Construction    ",
+    "Game Options    ", "Great Tower     ", "  Highway       ", " Go to City     ",
+};
+
+int Toolbar::plaque_id(int i) const {
+    if (i < 0 || i >= count()) return -1;
+    const BarButton b = entry(i);
+    if (bar_ && bar_page_ == kBarProvincePage && b.kind == BarKind::Back) return 43;
+    switch (b.kind) {
+        case BarKind::Province: return b.province;
+        case BarKind::Page: return b.page == 1 ? 38 : 39;
+        case BarKind::Files: return 40;
+        default: return static_cast<int>(b.command);
+    }
+}
+
+std::string Toolbar::plaque_label(int i) const {
+    const int id = plaque_id(i);
+    if (id < 0 || id >= kPlaqueNameCount) return label(i);
+    std::string record = kPlaqueNames[id];
+    while (!record.empty() && record.back() == ' ') record.pop_back();
+    // In a language that translates the name, the translation (from the plaque's left); else the record as it stands.
+    const std::string bare = record.substr(record.find_first_not_of(' '));
+    const std::string translated = tr(bare.c_str());
+    return translated == bare ? record : translated;
+}
+
 const char* Toolbar::label(int i) const {
     if (i < 0 || i >= count()) return "";
     const BarButton b = entry(i);
@@ -303,6 +338,13 @@ int Toolbar::hit_test(int lx, int ly) const {
         for (int i = 0; i < count(); ++i)
             if (Rect{grid_x0_ + kBarPitch * i - (kBarPitch - kBarIconPx) / 2, panel_.y, kBarPitch, panel_.h}.contains(lx, ly))
                 return i;
+        return -1;
+    }
+    if (bar_) {
+        // The original's bar answers in the icon's 16 columns all the way up and down the panel (measured in DOSBox by
+        // where the title plaque changes, dispatch findings section 55); between the icons it is no button.
+        for (int i = 0; i < count(); ++i)
+            if (Rect{button(i).x, panel_.y, kBarIconPx, panel_.h}.contains(lx, ly)) return i;
         return -1;
     }
     if (previous_arrow().contains(lx, ly)) return kPreviousPage;
@@ -485,7 +527,16 @@ void render_original_bar(const Toolbar& bar, int selected, const BarArt* art, co
         // The original shows the chosen command only by the pointer; a thin frame keeps it findable.
         if (i == selected) stroke_rect(rgb, w, h, Rect{b.x - 1, b.y - 1, b.w + 2, b.h + 2}, kSelectedEdge);
     }
-    // The funds (0x212A1): five digits in the game's font at (268, 184), padded with spaces.
+    // The funds (0x212A1): five digits in the game's font at (268, 184), padded with spaces. Before them 0x214FF clears
+    // the five 8 x 8 cells with one patch (43A5:2AF8, kept in the planes' order), the panel's own 8 x 8 at (268, 184):
+    // read out of the running game's memory and matched against DOSBox captures (dispatch findings section 55). Where
+    // the patch is copied from is STRONG INFERENCE (its pixels are PANEL1A's there; the copy was not traced).
+    if (image && image->width == w && image->height == h && !image->pixels.empty())
+        for (int cell = 0; cell < 5; ++cell)
+            for (int y = kBarFundsY; y < kBarFundsY + 8; ++y)
+                for (int x = 0; x < 8; ++x)
+                    put(rgb, w, h, kBarFundsX + 8 * cell + x, y,
+                        palette->colors[image->pixels[static_cast<size_t>(y) * w + kBarFundsX + x]]);
     const std::string digits = [&]() {
         std::string s = std::to_string(std::max(0, funds));
         if (s.size() > 5) s = s.substr(s.size() - 5);

@@ -3353,7 +3353,8 @@ void test_touch_scale_and_slots() {
     const Rect icon = mouse.button(2);
     CHECK(mouse.hit_test(icon.x + icon.w / 2, icon.y + icon.h / 2) == 2);
     CHECK(mouse.hit_test(icon.x + icon.w + 3, icon.y + icon.h / 2) == -1);   // beside the icon: nothing
-    CHECK(mouse.hit_test(icon.x + icon.w / 2, mouse.panel().y + 1) == -1);   // above it: nothing
+    CHECK(mouse.hit_test(icon.x + icon.w / 2, mouse.panel().y + 1) == 2);    // above it, in the panel: the original's
+                                                                               // own hit area (findings section 55)
     CHECK(finger.hit_test(icon.x + icon.w + 3, icon.y + icon.h / 2) == 2);   // a finger beside it still gets it
     CHECK(finger.hit_test(icon.x + icon.w / 2, finger.panel().y + 1) == 2);  // and above, in the panel
     CHECK(finger.hit_test(icon.x + icon.w + 6, icon.y + 4) == 3);            // the next slot starts 4 px before its icon
@@ -7754,20 +7755,10 @@ void test_viewer_overlays() {
     CHECK(vw::type_menu_item(64, 60) == -1 && vw::type_menu_item(160, 20) == -1);
     CHECK(vw::type_menu_contains(64, 16) && vw::type_menu_contains(255, 159) && !vw::type_menu_contains(256, 100) &&
           !vw::type_menu_contains(100, 160));
-    // The minimap: water below 0x1D, 0x4A-0x6F and a reservoir; land otherwise; the view as a red frame.
-    CHECK(vw::minimap_water(0x05) && vw::minimap_water(0x4A) && vw::minimap_water(0x6F) && vw::minimap_water(0xA4));
-    CHECK(!vw::minimap_water(0x00) && !vw::minimap_water(0x1D) && !vw::minimap_water(0x36) && !vw::minimap_water(0xC8));
-    auto city = std::make_unique<gaius::model::CityMap>();
-    for (auto& row : city->tile) row.fill(0x1D);
-    for (int y = 40; y < 44; ++y)
-        for (int x = 40; x < 44; ++x) city->tile[y][x] = 0x4A;  // one 4 x 4 block of water: one blue pixel at (10, 10)
-    std::vector<uint8_t> rgb(320 * 200 * 3, 0);
-    vw::draw_minimap(rgb, 320, 200, *city, 0, 0, 20, 11);
-    const auto px = [&](int x, int y) { return std::array<int, 3>{rgb[(static_cast<size_t>(y) * 320 + x) * 3], rgb[(static_cast<size_t>(y) * 320 + x) * 3 + 1], rgb[(static_cast<size_t>(y) * 320 + x) * 3 + 2]}; };
-    CHECK(px(10, 10) == (std::array<int, 3>{0, 93, 130}));    // water
-    CHECK(px(20, 20) == (std::array<int, 3>{186, 113, 1}));   // land
-    CHECK(px(0, 0) == (std::array<int, 3>{167, 19, 18}));     // the view's frame, top left
-    CHECK(px(26, 5) == (std::array<int, 3>{0, 0, 0}) && px(5, 26) == (std::array<int, 3>{0, 0, 0}));  // the shadow
+    // The minimap (0x21CE8): a block is water when any of its tiles is 0 or 0x4A-0x91 (drawn in
+    // test_province_view_captures against a capture).
+    CHECK(vw::minimap_water(0x00) && vw::minimap_water(0x4A) && vw::minimap_water(0x91));
+    CHECK(!vw::minimap_water(0x05) && !vw::minimap_water(0x1D) && !vw::minimap_water(0x92) && !vw::minimap_water(0xA4));
     // The notice texts: 40-character records, news prefixed ROME-, advice LOCAL-.
     for (const char* t : gaius::systems::administration::kNewsText) CHECK(std::strlen(t) == 40 && std::string(t).find("ROME-") == 1);
     for (const char* t : gaius::systems::administration::kAdviceText) CHECK(std::strlen(t) == 40 && std::string(t).find("LOCAL-") == 1);
@@ -7844,6 +7835,153 @@ void test_ui_province_bar() {
     } catch (const gaius::formats::FormatError& e) {
         skip(std::string("panel pictures: ") + e.what());
     }
+}
+
+// The province view, its minimap, the title plaque, the message box and the funds against DOSBox captures of the running
+// original (2026-12-13, dispatch findings section 55). Each capture's state was read out of DOSBox's memory as a save
+// at the moment it was taken (scripts/dosbox_memory.py), so Gaius draws the very same state.
+void test_province_view_captures() {
+    std::printf("test_province_view_captures (0x20BB5 province draw, 0x21F86 minimap, plaque, message box, funds)\n");
+    namespace vw = gaius::viewer;
+    using gaius::render::province_frame;
+    // 0x20BF0: the spawn markers are drawn as water and grass, everything else as its own frame.
+    CHECK(province_frame(0x00) == 0 && province_frame(0x50) == 0x50 && province_frame(0x51) == 0 && province_frame(0x58) == 0);
+    CHECK(province_frame(0x59) == 0x1D && province_frame(0x60) == 0x1D && province_frame(0x61) == 0x61);
+    CHECK(province_frame(0x80 | 0x29) == 0x29 && province_frame(0x80 | 0x5B) == 0x1D);
+    CHECK(vw::province_minimap_water(0) && vw::province_minimap_water(0x4E) && vw::province_minimap_water(0x58));
+    CHECK(!vw::province_minimap_water(0x1D) && !vw::province_minimap_water(0x4D) && !vw::province_minimap_water(0x59));
+    // The plaque's names are the online help's records: one table at DS:0x1D4C.
+    for (int c = 0; c < gaius::ui::kPlaqueNameCount; ++c)
+        CHECK(std::string(gaius::ui::kPlaqueNames[c]) == vw::help_names()[static_cast<size_t>(c)]);
+
+    const std::string dir = test_assets_dir();
+    if (dir.empty()) { skip("GAIUS_TEST_ASSETS not set"); return; }
+    const fs::path screens = fs::path(dir) / "gaius_test_screens";
+    if (!fs::exists(screens / "dosbox_province_view.png") || !fs::exists(screens / "dosbox_province_view.SAV")) {
+        skip("the province view captures (dosbox_province_*.png) not under " + screens.string());
+        return;
+    }
+    gaius::ui::InterfaceArt art;
+    gaius::render::ProvinceSprites sprites;
+    gaius::ui::BarArt bar_art;
+    gaius::formats::PL8Sheet icons;
+    std::unique_ptr<gaius::ui::GameFont> font;
+    try {
+        art = gaius::ui::load_interface_art(dir);
+        sprites = gaius::render::load_province_sprites(dir);
+        bar_art.main = gaius::formats::vpx::decode((fs::path(dir) / "PANEL1A.VPX").string()).image;
+        bar_art.build = gaius::formats::vpx::decode((fs::path(dir) / "PANEL1D.VPX").string()).image;
+        icons = gaius::formats::pl8::load(gaius::formats::game_file_path(dir, "POINTERS.PL8"));
+        font = std::make_unique<gaius::ui::GameFont>(gaius::ui::load_game_font(dir, sprites.palette));
+    } catch (const gaius::formats::FormatError& e) {
+        skip(std::string("game files: ") + e.what());
+        return;
+    }
+    struct Shot {
+        std::vector<uint8_t> rgb;
+        bool ok = false;
+    };
+    const auto load_shot = [&](const char* name) {
+        Shot s;
+        int w = 0, h = 0, c = 0;
+        unsigned char* p = stbi_load((screens / name).string().c_str(), &w, &h, &c, 3);
+        if (p && w == 320 && h == 200) {
+            s.rgb.assign(p, p + 320 * 200 * 3);
+            s.ok = true;
+        }
+        if (p) stbi_image_free(p);
+        CHECK(s.ok);
+        return s;
+    };
+    // Pixels that differ in a rectangle.
+    const auto differ = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, int x0, int y0, int x1, int y1) {
+        int n = 0;
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x) {
+                const size_t i = (static_cast<size_t>(y) * 320 + x) * 3;
+                n += (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2]) ? 1 : 0;
+            }
+        return n;
+    };
+    const auto load_state = [&](const char* name) {
+        return std::make_unique<CityState>(gaius::model::load(gaius::formats::save::load((screens / name).string())));
+    };
+    const CommandId ring[] = {CommandId::Road, CommandId::Forum, CommandId::Housing};
+
+    // The view: 20 x 11 cells at the saved scroll, each the frame of its tile. Only the pointer's cell and a Cohort's
+    // flag (animated) differ outside the minimap's corner.
+    {
+        const Shot shot = load_shot("dosbox_province_view.png");
+        const auto st = load_state("dosbox_province_view.SAV");
+        const int col = gaius::model::global_word(*st, 0x6CB2), row = gaius::model::global_word(*st, 0x6CB0);
+        CHECK(col == 20 && row == 14);
+        gaius::formats::IndexedImage img;
+        gaius::render::render_province(st->empire, sprites, st->objects, img);
+        std::vector<uint8_t> rgb(320 * 200 * 3, 0);
+        for (int y = 0; y < 176; ++y)
+            for (int x = 0; x < 320; ++x) {
+                const auto c = sprites.palette.colors[img.pixels[static_cast<size_t>(row * 16 + y) * img.width + col * 16 + x]];
+                const size_t i = (static_cast<size_t>(y) * 320 + x) * 3;
+                rgb[i] = c.r;
+                rgb[i + 1] = c.g;
+                rgb[i + 2] = c.b;
+            }
+        vw::draw_province_minimap(rgb, 320, 200, st->empire, art, col, row);
+        if (shot.ok) {
+            CHECK(differ(shot.rgb, rgb, 0, 0, 44, 44) == 0);  // the minimap, its shadow and the frame
+            const int rest = differ(shot.rgb, rgb, 0, 0, 320, 176) - differ(shot.rgb, rgb, 0, 0, 44, 44);
+            std::printf("  province view: %d of %d pixels differ (the pointer and an animated flag)\n", rest, 320 * 176 - 44 * 44);
+            CHECK(rest < 150);
+        }
+    }
+    // The message box over the province: the panel and both lines, every pixel.
+    {
+        const Shot shot = load_shot("dosbox_province_message.png");
+        std::vector<uint8_t> rgb(320 * 200 * 3, 0);
+        vw::draw_message_box(rgb, 320, 200, art, gaius::systems::messages::text(gaius::systems::messages::Id::Unrest));
+        if (shot.ok) CHECK(differ(shot.rgb, rgb, 0, 0, vw::kMessageW, vw::kMessageH) == 0);
+        // The funds: five cells cleared with the panel's 8 x 8 at (268, 184), then the digits.
+        gaius::ui::Toolbar bar(ring, 3, gaius::ui::metrics_for_scale(1), 320, 200, true);
+        bar.set_bar_page(gaius::ui::kBarProvincePage);
+        const auto st = load_state("dosbox_province_message.SAV");
+        gaius::ui::render_original_bar(bar, -1, &bar_art, &icons, &sprites.palette, font.get(),
+                                       gaius::model::global_word(*st, 0x6CA2), rgb, 320, 200);
+        if (shot.ok) CHECK(differ(shot.rgb, rgb, 256, 176, 320, 200) == 0);
+    }
+    // The plaque: the 16-character record from x = 196, leading spaces and all; between the icons, "No action".
+    const auto plaque = [&](const char* name, int page, int x, const char* expect) {
+        const Shot shot = load_shot(name);
+        gaius::ui::Toolbar bar(ring, 3, gaius::ui::metrics_for_scale(1), 320, 200, true);
+        bar.set_bar_page(page);
+        const int i = bar.hit_test(x, 190);
+        const std::string text = i >= 0 ? bar.plaque_label(i) : std::string(gaius::ui::kPlaqueNames[0]);
+        if (text.find(expect) == std::string::npos) std::printf("  %s: plaque reads \"%s\"\n", name, text.c_str());
+        CHECK(text.find(expect) != std::string::npos);
+        std::vector<uint8_t> rgb(320 * 200 * 3, 0);
+        vw::draw_title_plaque(rgb, 320, 200, art, text);
+        if (shot.ok) CHECK(differ(shot.rgb, rgb, 176, 0, 320, 32) == 0);
+    };
+    plaque("dosbox_province_plaque_city.png", gaius::ui::kBarProvincePage, 10, "Go to City");
+    plaque("dosbox_province_plaque_highway.png", gaius::ui::kBarProvincePage, 106, "Highway");
+    plaque("dosbox_province_plaque_tower.png", gaius::ui::kBarProvincePage, 178, "Great Tower");
+    plaque("dosbox_province_plaque_patrol.png", gaius::ui::kBarProvincePage, 202, "Cohort Patrol");
+    plaque("dosbox_province_plaque_gap.png", gaius::ui::kBarProvincePage, 236, "Cohort Attack");  // slot 9, not a gap here
+    plaque("dosbox_province_plaque_fort.png", gaius::ui::kBarProvincePage, 136, "Fort");
+    // The city's minimap, at the saved view (DS:0x6CB6, DS:0x6CB4).
+    {
+        const Shot shot = load_shot("dosbox_city_plaque_housing.png");
+        const auto st = load_state("dosbox_city_plaque.SAV");
+        std::vector<uint8_t> rgb(320 * 200 * 3, 0);
+        vw::draw_minimap(rgb, 320, 200, st->city, art, gaius::model::global_word(*st, 0x6CB6), gaius::model::global_word(*st, 0x6CB4));
+        if (shot.ok) CHECK(differ(shot.rgb, rgb, 0, 0, 27, 27) == 0);
+    }
+    plaque("dosbox_city_plaque_housing.png", 0, 140, "Housing");
+    plaque("dosbox_city_plaque_gap.png", 0, 236, "No action");
+    plaque("dosbox_city_plaque_options.png", 0, 64, "Game Options");
+    // The bar's buttons answer in the icon's columns, the panel's whole height (measured in DOSBox).
+    gaius::ui::Toolbar bar(ring, 3, gaius::ui::metrics_for_scale(1), 320, 200, true);
+    CHECK(bar.hit_test(200, 177) == 8 && bar.hit_test(215, 199) == 8 && bar.hit_test(199, 188) == -1 &&
+          bar.hit_test(216, 188) == -1);
 }
 
 // 0x279AC: the message box is a 16 x 3 stone panel at the corner, the text's lines at (16, 14) and (16, 28).
@@ -8329,6 +8467,7 @@ int main() {
     test_viewer_overlays();
     test_ui_province_bar();
     test_viewer_message_box();
+    test_province_view_captures();
     test_viewer_cursor();
     test_viewer_ghost();
     test_viewer_original_intro();

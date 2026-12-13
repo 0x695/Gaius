@@ -4,8 +4,8 @@
 // What the original draws over the city view, from its DOSBox captures (2026-10-02):
 //   - the title plaque at the top right, with a control-bar button's name while the pointer is on it;
 //   - the "Select Forum Type" and "Select Industry Type" menus, a stone panel over the map;
-//   - the minimap in the top left corner: the terrain's land and water in a 25 x 25 square, and a red frame for the
-//     part of the city on screen;
+//   - the minimap in the top left corner (the city's and the province's, transcribed since 2026-12-13): land and
+//     water, and a red frame for the part of the map on screen;
 //   - the message box, a 16 x 3 stone panel at the top left corner with the message's two lines;
 //   - the online help of the current command, opened with both mouse buttons;
 //   - the cost ghost at the pointer: a dashed frame the size of the command's footprint with its cost in it, and for a
@@ -14,7 +14,7 @@
 // The menus' positions come from the captures (the routines at 0334:A5B9 and A66C were not located): the panel is
 // 12 x 9 cells at (64, 16), the title at (68, 32), the eight records of 16 characters 12 rows apart from y = 48 (the
 // Forum's at x = 96, the industries' at x = 80 with their goods' icons at x = 208, y - 2). The plaque is 9 x 2 cells at
-// (176, 0) with the text at (196, 12). The minimap's colours are the captures'. The ghost's digits sit at the frame's
+// (176, 0) with the text at (196, 12). The ghost's digits sit at the frame's
 // top left, which is read off the captures to within a pixel or two.
 
 #pragma once
@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "formats/common/types.hpp"
+#include "formats/empire2/empire2.hpp"
 #include "model/city_state.hpp"
 #include "render/city_render.hpp"
 #include "systems/construction.hpp"
@@ -289,44 +290,68 @@ inline void draw_help_box(std::vector<uint8_t>& rgb, int w, int h, const ui::Int
 
 // --- The minimap -------------------------------------------------------------------
 
-// The terrain's water: open water below 0x1D, the water pieces 0x4A-0x6F, and a reservoir (always on water).
-inline bool minimap_water(uint8_t tile) { return (tile > 0 && tile < 0x1D) || (tile >= 0x4A && tile <= 0x6F) || tile == 0xA4; }
+// The city's minimap (0x21CE8 builds it, 0x21EEF draws it; dispatch findings section 55, DEFINITIVE): 27 x 27 at the
+// top left corner, a pixel for each 4 x 4 block of cells -- colour 0x0E (water) when any of the block's 16 tiles is 0
+// or 0x4A-0x91, else 0x09 (land) -- with the last two columns and rows black (colour 0); then POINTERS frame 0x2C, the
+// red frame of the view, at (view column / 4, view row / 4). (Until 2026-12-13 this was measured from captures: water
+// only where the whole block was 1-0x1C, 0x4A-0x6F or a reservoir, and a frame drawn from lines.)
+inline bool minimap_water(uint8_t tile) { return tile == 0 || (tile >= 0x4A && tile <= 0x91); }
 
-// 25 x 25 at the top left corner, 4 x 4 cells to a pixel, with a black shadow along its right and bottom; the red frame
-// is the view: `col0`, `row0` the top left cell on screen, `cols` x `rows` of them (20 x 11 in the original).
-inline void draw_minimap(std::vector<uint8_t>& rgb, int w, int h, const model::CityMap& city, int col0, int row0, int cols,
-                         int rows) {
-    constexpr int kSize = 25, kShadow = 2;
-    const auto put = [&](int x, int y, formats::RGB c) {
-        if (x < 0 || y < 0 || x >= w || y >= h) return;
-        const size_t i = (static_cast<size_t>(y) * w + x) * 3;
-        rgb[i] = c.r;
-        rgb[i + 1] = c.g;
-        rgb[i + 2] = c.b;
-    };
-    const formats::RGB land{186, 113, 1}, water{0, 93, 130}, red{167, 19, 18}, black{0, 0, 0};
-    for (int y = 0; y < kSize + kShadow; ++y)
-        for (int x = 0; x < kSize + kShadow; ++x) {
-            if (x >= kSize || y >= kSize) {
-                put(x, y, black);
-                continue;
-            }
-            int wet = 0;
-            for (int dy = 0; dy < 4; ++dy)
-                for (int dx = 0; dx < 4; ++dx) wet += minimap_water(city.tile[y * 4 + dy][x * 4 + dx]) ? 1 : 0;
-            put(x, y, wet >= 4 ? water : land);
+// Puts POINTERS frame `frame` at (x, y), colour 0 transparent.
+inline void draw_pointer_sprite(std::vector<uint8_t>& rgb, int w, int h, const ui::InterfaceArt& art, int frame, int x,
+                                int y) {
+    formats::IndexedImage canvas = ui::blank_canvas();
+    ui::draw_sprite(canvas, art.pointers, frame, x, y);
+    for (int yy = 0; yy < std::min(h, canvas.height); ++yy)
+        for (int xx = 0; xx < std::min(w, canvas.width); ++xx) {
+            const uint8_t p = canvas.pixels[static_cast<size_t>(yy) * canvas.width + xx];
+            if (p == 0) continue;
+            const formats::RGB c = art.palette.colors[p];
+            const size_t i = (static_cast<size_t>(yy) * w + xx) * 3;
+            rgb[i] = c.r;
+            rgb[i + 1] = c.g;
+            rgb[i + 2] = c.b;
         }
-    // The view: a frame of (cols / 4) x (rows / 4) pixels, at least 3 x 3.
-    const int fx = std::clamp(col0 / 4, 0, kSize - 1), fy = std::clamp(row0 / 4, 0, kSize - 1);
-    const int fw = std::max(3, (cols + 3) / 4), fh = std::max(3, (rows + 3) / 4);
-    for (int x = fx; x < std::min(kSize, fx + fw); ++x) {
-        put(x, fy, red);
-        if (fy + fh - 1 < kSize) put(x, fy + fh - 1, red);
-    }
-    for (int y = fy; y < std::min(kSize, fy + fh); ++y) {
-        put(fx, y, red);
-        if (fx + fw - 1 < kSize) put(fx + fw - 1, y, red);
-    }
+}
+
+inline void draw_minimap(std::vector<uint8_t>& rgb, int w, int h, const model::CityMap& city, const ui::InterfaceArt& art,
+                         int view_col, int view_row) {
+    constexpr int kSize = 27, kBlocks = 25;
+    formats::IndexedImage canvas = ui::blank_canvas();
+    for (int y = 0; y < kSize; ++y)
+        for (int x = 0; x < kSize; ++x) {
+            uint8_t c = 0;
+            if (x < kBlocks && y < kBlocks) {
+                c = 0x09;
+                for (int dy = 0; dy < 4; ++dy)
+                    for (int dx = 0; dx < 4; ++dx)
+                        if (minimap_water(city.tile[y * 4 + dy][x * 4 + dx])) c = 0x0E;
+            }
+            canvas.pixels[static_cast<size_t>(y) * canvas.width + x] = c;
+        }
+    blit_canvas_rect(rgb, w, h, canvas, art.palette, 0, 0, kSize, kSize);
+    draw_pointer_sprite(rgb, w, h, art, 0x2C, view_col / 4, view_row / 4);
+}
+
+// The province view's minimap (0x21DCD builds it, 0x21F86 draws it; dispatch findings section 55, DEFINITIVE and
+// matched against DOSBox captures pixel for pixel): 42 x 42 at the top left corner, one pixel a cell, colour 0x0E for
+// water (tile 0 and 0x4E-0x58) and 0x0C for land, with columns 40-41 and rows 40-41 black (colour 0); then POINTERS
+// frame 0x2D, the 21 x 11 red frame of the view, at (scroll column, scroll row). Like the city's it is left out while
+// a message or the new year's banner shows (0x21EBF).
+inline bool province_minimap_water(uint8_t tile) { return tile == 0 || (tile >= 0x4E && tile <= 0x58); }
+
+inline void draw_province_minimap(std::vector<uint8_t>& rgb, int w, int h, const formats::empire2::EmpireMap& map,
+                                  const ui::InterfaceArt& art, int scroll_col, int scroll_row) {
+    constexpr int kSize = 42, kCells = 40;
+    formats::IndexedImage canvas = ui::blank_canvas();
+    for (int y = 0; y < kSize; ++y)
+        for (int x = 0; x < kSize; ++x) {
+            uint8_t c = 0;
+            if (x < kCells && y < kCells) c = province_minimap_water(map.at(y, x)) ? 0x0E : 0x0C;
+            canvas.pixels[static_cast<size_t>(y) * canvas.width + x] = c;
+        }
+    blit_canvas_rect(rgb, w, h, canvas, art.palette, 0, 0, kSize, kSize);
+    draw_pointer_sprite(rgb, w, h, art, 0x2D, scroll_col, scroll_row);
 }
 
 // --- The cost ghost ------------------------------------------------------------------

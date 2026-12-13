@@ -44,6 +44,7 @@
 
 #pragma once
 
+#include <string>
 #include <vector>
 
 #include "formats/common/types.hpp"
@@ -97,6 +98,11 @@ enum class BarKind {
 };
 
 inline constexpr int kBarSlots = 11;
+// The command names at DS:0x1D4C (far pointer DS:0x70FE), 16 characters a record, ids 0-43, as the executable holds
+// them; the title plaque and the online help draw them unchanged. Ids 34-43 are the province view's and the bar's
+// other buttons (34 repeats 33). DEFINITIVE (dispatch findings section 55; a DOSBox capture of the plaque agrees).
+inline constexpr int kPlaqueNameCount = 44;
+extern const char* const kPlaqueNames[kPlaqueNameCount];
 // Pages 0-2 are the city's; page 3 is the province view's bar (DS:0x123E).
 inline constexpr int kBarPages = 4;
 inline constexpr int kBarProvincePage = 3;
@@ -134,6 +140,12 @@ public:
     BarButton entry(int i) const;
     // The text for button `i`'s label row.
     const char* label(int i) const;
+    // The executable's id for the name of button `i` (the plaque's record, kPlaqueNames), or -1.
+    int plaque_id(int i) const;
+    // What the original's title plaque writes for button `i`: its 16-character record at DS:0x1D4C as it stands,
+    // leading spaces and all (they place the name; the plaque draws it from x = 196), or the translation of the name
+    // in another language.
+    std::string plaque_label(int i) const;
     // The index of the button for `command` among those showing (the flat list's own index, whatever the page), or -1.
     int index_of(systems::construction::CommandId command) const;
     // Turns to the page that has `command`'s button (the original's bar), or to the page of its tool (the flat list).
