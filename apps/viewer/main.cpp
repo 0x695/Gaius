@@ -43,7 +43,12 @@
 //
 // The tutorial (apps/viewer/tutorial.hpp) guides a new career's first rank: a page for each step, its goal on a line
 // above the control bar (a click opens the page again), a gold frame on the button to press, and a last page as the
-// second province begins. The start screen's Tutorial row and Settings > Game switch it.
+// second province begins. The start screen's Tutorial button (T there) and Settings > Game switch it.
+//
+// The start screen is the original's (0x27DDF, ui/start_screen.hpp) when the game's files are there, Gaius's
+// "A new career" page when they are not. Gaius adds a Tutorial and a Settings button in the black band above the
+// original's panel, and keys: Up / Down the funding (up is more money), Left / Right the skill level, Enter OK,
+// N the name, L load, T the tutorial, Escape Settings. A gamepad moves the pointer and presses with A.
 //
 // Usage:
 //   gaius_viewer --version
@@ -105,6 +110,7 @@
 #include "ui/maps_screen.hpp"
 #include "ui/name_entry.hpp"
 #include "ui/options_screen.hpp"
+#include "ui/start_screen.hpp"
 #include "ui/game_font.hpp"
 #include "formats/empire2/empire2.hpp"
 #include "formats/save/save.hpp"
@@ -150,13 +156,13 @@ constexpr uint16_t kProvinceViewColumn = 0x6CB2;
 constexpr uint16_t kProvinceViewRow = 0x6CB0;
 
 // Build-mode tool ring: the placeable construction commands, in toolbar
-// order. The drag-built ones (Road/Wall/Plaza/Clear Area) place one cell per
+// order. The drag-built ones (Road/Wall/Tower/Plaza/Clear Area) place one cell per
 // click, which is what the engine's handler does for each cell of a drag.
 // Forum and Workshop place the grade / goods chosen with CycleVariant (V,
 // gamepad right shoulder, or tapping the selected button again).
 constexpr systems::construction::CommandId kBuildTools[] = {
     systems::construction::CommandId::Road,      systems::construction::CommandId::Wall,
-    systems::construction::CommandId::Plaza,     systems::construction::CommandId::ClearArea,
+    systems::construction::CommandId::Tower,     systems::construction::CommandId::Plaza,     systems::construction::CommandId::ClearArea,
     systems::construction::CommandId::Forum,     systems::construction::CommandId::Workshop,
     systems::construction::CommandId::Housing,   systems::construction::CommandId::Well,
     systems::construction::CommandId::Fountain,  systems::construction::CommandId::ReservoirPipe,
@@ -945,6 +951,7 @@ int main(int argc, char** argv) {
             case construction::CommandId::Road: placed = construction::place_road(state.city, drag, x, y); break;
             case construction::CommandId::ReservoirPipe: placed = construction::place_pipe(state.city, drag, x, y); break;
             case construction::CommandId::Wall: placed = construction::place_wall(state.city, drag, x, y); break;
+            case construction::CommandId::Tower: placed = construction::place_tower(state.city, x, y); break;
             case construction::CommandId::Plaza: placed = construction::place_plaza(state.city, x, y); break;
             case construction::CommandId::ClearArea: placed = construction::clear_area(state, sim.random, x, y); break;
             case construction::CommandId::Forum: placed = construction::place_forum(state, forum_grade, x, y); break;
@@ -1051,6 +1058,7 @@ int main(int argc, char** argv) {
     Screen files_return = Screen::Forum;  // where the save / load page goes back to
     bool files_saving = false;
     int funding_level = 0, start_difficulty = 0;  // the start screen's DS:0x6CBA and DS:0x6CB8
+    int start_ok_frames = 0;  // DS:0x6D46: OK was pressed on the original start screen, and the game begins at 0
     std::vector<ui::PanelButton> slot_buttons;
     if (new_career) {
         screen = Screen::Start;
@@ -1349,10 +1357,17 @@ int main(int argc, char** argv) {
                 (forum_tab == viewer::kGovernor && have_governor_picture) ||
                 (forum_tab == viewer::kLegion && have_province_sprites));
     };
+    // The start screen in the original's art (0x27DDF, ui/start_screen.hpp) when its files are there; Gaius's page
+    // ("A new career") when they are not. The name dialog opened from it is drawn over it.
+    const auto original_start = [&]() { return save_mode && have_interface_art; };
+    const auto original_start_screen = [&]() {
+        return original_start() && screen == Screen::Start && name_save_slot < 0 && !name_return_to_forum;
+    };
     // The type menus are drawn over the city when the original's art is there, and as a page when it is not.
     const auto choice_overlay = [&]() { return have_interface_art && have_sprites; };
     const auto page_screen = [&]() {
         if (screen == Screen::Choice && choice_overlay()) return false;
+        if (original_start_screen()) return false;
         return screen == Screen::Forum || screen == Screen::Promotion ||
                (screen == Screen::Battle && !have_battle_art) ||
                screen == Screen::Ending || screen == Screen::Start || screen == Screen::Files ||
@@ -2107,6 +2122,7 @@ int main(int argc, char** argv) {
         // what each button does (its handler).
         const auto buttons_key = [&]() -> int {
             if (!save_mode) return -1;
+            if (original_start_screen()) return 300;  // DS:0x1472, and Gaius's two extras
             if (!original_forum_screen()) return -1;
             if (forum_tab == viewer::kGovernor) return 200 + static_cast<int>(governor_dialog);
             if (forum_tab == viewer::kTreasurer) return 1;
@@ -2119,6 +2135,7 @@ int main(int argc, char** argv) {
             if (key == 2) return ui::tribune_buttons();
             if (key == 3) return ui::legion_buttons();
             if (key == 200) return ui::governor_buttons();
+            if (key == 300) return ui::start_buttons(true);
             if (key > 200) return ui::governor_dialog_buttons(static_cast<ui::GovernorDialog>(key - 200));
             if (key >= 100 && key < 200)
                 return ui::options_buttons(static_cast<ui::OptionsDialog>(key - 100), game_options,
@@ -2253,6 +2270,24 @@ int main(int argc, char** argv) {
         };
         const auto on_button = [&](int key, int index) {
             namespace forum = systems::forum;
+            if (key == 300) {
+                // The start screen's buttons (DS:0x1472): the arrows, the name dialog, Load, and OK, which shows
+                // pressed for nine frames before the game begins (headless: at once); then Gaius's two.
+                static constexpr int kArrowActions[4] = {viewer::kActionFundingDown, viewer::kActionFundingUp,
+                                                         viewer::kActionDifficultyDown, viewer::kActionDifficultyUp};
+                if (index >= ui::kStartFundingDown && index <= ui::kStartDifficultyUp) apply_page_action(kArrowActions[index]);
+                if (index == ui::kStartChooseName) apply_page_action(viewer::kActionChooseName);
+                if (index == ui::kStartLoad) apply_page_action(viewer::kActionOpenLoad);
+                if (index == ui::kStartOk && start_ok_frames == 0) {
+                    if (screenshot_path.empty())
+                        start_ok_frames = ui::kStartOkFrames;
+                    else
+                        apply_page_action(viewer::kActionBegin);
+                }
+                if (index == ui::kStartTutorial) apply_page_action(viewer::kActionTutorialToggle);
+                if (index == ui::kStartSettings) switch_to(4);
+                return;
+            }
             if (key == 1) {
                 // DS:0x0404 (0x0E7AE-0x0E7E4).
                 forum::adjust(state, index < 2 ? forum::Control::PopulationTax : forum::Control::IndustrialTax,
@@ -2489,6 +2524,7 @@ int main(int argc, char** argv) {
                 if (synthetic) press_button_now(lx, ly);
                 return;
             }
+            if (original_start_screen()) return;  // the original's start screen answers only its buttons
             if (original_forum_screen() && governor_dialog != ui::GovernorDialog::None) {
                 // Any other click ends a governor dialog (the original ends
                 // it on a right-click).
@@ -2576,24 +2612,15 @@ int main(int argc, char** argv) {
                 return;
             }
             if (message_visible() && message_box().contains(lx, ly)) {
-                // 0x0F982: a message with a place takes the view there (its
-                // cell less 10 and 5), and the message goes.
-                const systems::messages::Message m = sim.messages.current;
-                if (m.place != systems::messages::Place::None) {
-                    sim.messages.timer = 0;
-                    if (m.place == systems::messages::Place::City) {
-                        screen = Screen::City;
-                        cam.x = (m.x - 10) * city_cell_px;
-                        cam.y = (m.y - 5) * city_cell_px;
-                        cam.clamp();
-                    } else {
-                        screen = Screen::Province;
-                        pcam.x = (m.x - 10) * render::kProvincePx;
-                        pcam.y = (m.y - 5) * render::kProvincePx;
-                        pcam.clamp();
-                        province_image_dirty = true;
-                    }
-                }
+                // 0x0F93A, the left button's release over the box (x < 256, y < 48): the message goes on the next
+                // frame (DS:0x6C7A = 1) and forgets its place (DS:0x6C72 = 0). Going there is the right button's.
+                sim.messages.timer = 1;
+                sim.messages.current.place = systems::messages::Place::None;
+                return;
+            }
+            if (screen == Screen::City && sim.year_banner > 0 && lx >= 256 && ly < 64) {
+                // 0x0F95E: the same release over the new year's banner (x >= 256, y < 64) ends it (DS:0x6C7C = 1).
+                sim.year_banner = 1;
                 return;
             }
             if (screen == Screen::ForumHall && hall_bar.frame.contains(lx, ly)) {
@@ -2845,7 +2872,7 @@ int main(int argc, char** argv) {
                 on_settings_action(action);
             } else if (save_mode && screen == Screen::Choice) {
                 choose_type(action);
-            } else if (save_mode && page_screen()) {
+            } else if (save_mode && (page_screen() || original_start_screen())) {
                 apply_page_action(action);
             }
         }
@@ -2928,6 +2955,29 @@ int main(int argc, char** argv) {
                         time_running = true;
                         std::printf("time: running again\n");
                         last_step_ms = SDL_GetTicks();  // no catching up on the time away
+                    }
+                }
+                // The original start screen's keys (Gaius's own; the original has only the mouse there): the arrows
+                // move the funding (up is more money) and the skill level, Enter is OK, N names the governor, L loads
+                // a game, T turns the tutorial on or off. Escape still opens Settings.
+                if (event.type == SDL_KEYDOWN && original_start_screen() && !platform::text_entry() &&
+                    start_ok_frames == 0) {
+                    const SDL_Keycode sym = event.key.keysym.sym;
+                    int button = -1;
+                    if (sym == SDLK_UP) button = ui::kStartFundingUp;
+                    if (sym == SDLK_DOWN) button = ui::kStartFundingDown;
+                    if (sym == SDLK_LEFT) button = ui::kStartDifficultyDown;
+                    if (sym == SDLK_RIGHT) button = ui::kStartDifficultyUp;
+                    if (sym == SDLK_RETURN || sym == SDLK_KP_ENTER) button = ui::kStartOk;
+                    if (sym == SDLK_n) button = ui::kStartChooseName;
+                    if (sym == SDLK_l) button = ui::kStartLoad;
+                    if (sym == SDLK_t) button = ui::kStartTutorial;
+                    if (button >= 0) {
+                        // The button shows pressed as if clicked (0x0D41D's state), then acts.
+                        if (active_buttons_key == 300 && button < static_cast<int>(active_buttons.size()))
+                            active_buttons[static_cast<size_t>(button)].state = button_tracker.timer;
+                        on_button(300, button);
+                        continue;
                     }
                 }
                 int pw, ph;
@@ -3016,7 +3066,7 @@ int main(int argc, char** argv) {
                         break;
                     }
                     case platform::CommandType::CycleScreen:
-                        if (save_mode && (!page_screen() || screen == Screen::Forum))
+                        if (save_mode && (!page_screen() || screen == Screen::Forum) && screen != Screen::Start)
                             switch_to(screen == Screen::City ? 1 : screen == Screen::Province ? 2
                                                               : screen == Screen::Maps    ? 3
                                                                                           : 0);
@@ -3060,12 +3110,35 @@ int main(int argc, char** argv) {
                             apply_page_action(viewer::kActionBack);
                             break;
                         }
-                        if (save_mode && message_visible()) {
-                            // 0x0F93A: a right-click on the message dismisses it.
+                        if (save_mode && message_visible() &&
+                            sim.messages.current.place != systems::messages::Place::None) {
+                            // 0x0F982, the right button's release over the box of a message with a place
+                            // (DS:0x6C72): the view goes there (its cell less 10 and 5, put there when it was
+                            // posted), the message goes (DS:0x6C7A = 0), and the bar is back on page 0 with no
+                            // command in hand (DS:0x6D0E, 0x6D12, 0x6D14, 0x6D0C = 0). Without a place the release
+                            // is the ordinary right click (0x0FB6C, scroll mode / command mode).
                             int mx = 0, my = 0;
                             if (window.window_to_logical(cmd->x, cmd->y, &mx, &my) && message_box().contains(mx, my)) {
-                                sim.messages.timer = 1;
+                                const systems::messages::Message m = sim.messages.current;
+                                sim.messages.timer = 0;
                                 sim.messages.current.place = systems::messages::Place::None;
+                                if (m.place == systems::messages::Place::City) {
+                                    screen = Screen::City;
+                                    cam.x = (m.x - 10) * city_cell_px;
+                                    cam.y = (m.y - 5) * city_cell_px;
+                                    cam.clamp();
+                                } else {
+                                    screen = Screen::Province;
+                                    pcam.x = (m.x - 10) * render::kProvincePx;
+                                    pcam.y = (m.y - 5) * render::kProvincePx;
+                                    pcam.clamp();
+                                    province_image_dirty = true;
+                                }
+                                if (toolbar.original_bar()) toolbar.set_bar_page(0);
+                                tool_armed = false;
+                                province_armed = false;
+                                order_cohort = patrol_x = patrol_y = -1;
+                                city_image_dirty = true;
                                 break;
                             }
                         }
@@ -3338,6 +3411,7 @@ int main(int argc, char** argv) {
                 if (key != active_buttons_key) {
                     active_buttons = buttons_for(key);
                     button_tracker = ui::ButtonTracker{};
+                    if (key == 300) button_tracker.timer = ui::kStartButtonTimer;  // DS:0x6D62 = 0x19 (0x27DF0)
                     active_buttons_key = key;
                 }
                 int wx = 0, wy = 0, lx = -1, ly = -1;
@@ -3356,6 +3430,9 @@ int main(int argc, char** argv) {
                     const int fired = ui::process_buttons(active_buttons, button_tracker, pointer);
                     if (fired >= 0) on_button(key, fired);
                 }
+                // 0x27F38-0x27F4A: after OK the screen runs on, OK pressed, until the count is out.
+                if (start_ok_frames > 0 && --start_ok_frames == 0 && screen == Screen::Start)
+                    apply_page_action(viewer::kActionBegin);
             }
 
             // Scrolling the map: the arrow keys (not WASD: S is the original's Tribune key), and the mouse resting at the window's edge (after a short
@@ -3580,7 +3657,21 @@ int main(int argc, char** argv) {
                 save_mode ? std::string(ui::tr("Funds")) + " " + std::to_string(model::global_word(state, systems::economy::kFunds)) + " Dn"
                           : std::string();
             const ui::GameFont* font = have_font ? &game_font : nullptr;
-            if (save_mode && (page_screen() || screen == Screen::NameEntry)) {
+            const bool start_art = original_start() && name_save_slot < 0 && !name_return_to_forum &&
+                                   (screen == Screen::Start || screen == Screen::NameEntry);
+            if (start_art) {
+                // 0x27DDF: the original's start screen (ui/start_screen.hpp), with Gaius's Tutorial and Settings
+                // buttons in the black band above its panel; the name dialog (0x0C41D) is drawn over it.
+                const std::string tutorial_label =
+                    std::string(ui::tr("Tutorial")) + " " + ui::tr(settings.tutorial ? "On" : "Off");
+                const ui::StartExtras extras{tutorial_label.c_str(), ui::tr("Settings"), settings.tutorial};
+                formats::IndexedImage start =
+                    ui::compose_start_screen(interface_art, funding_level, start_difficulty, &extras);
+                if (screen == Screen::Start && active_buttons_key == 300)
+                    ui::draw_buttons(start, interface_art.blocks, active_buttons, button_tracker, pointer);
+                ui::canvas_to_rgb(start, interface_art.palette, frame);
+                if (screen == Screen::NameEntry) ui::compose_name_entry(name_entry, name_art, frame);
+            } else if (save_mode && (page_screen() || screen == Screen::NameEntry)) {
                 const ui::Page page = current_page();
                 frame.assign(static_cast<size_t>(kLogicalW) * kLogicalH * 3, 0);
                 ui::render(page, ui::layout(page, page_metrics, kLogicalW, kLogicalH), frame, kLogicalW, kLogicalH,
@@ -4023,7 +4114,20 @@ int main(int argc, char** argv) {
             if (save_mode && original_cursor && pointer_lx >= 0 && (screenshot_path.empty() || test_hover_x >= 0) &&
                 !toolbar_icons.frames.empty() && !toolbar_icons.frames[0].pixels.empty() &&
                 !(screen == Screen::City && tool_armed && !toolbar.contains(pointer_lx, pointer_ly))) {
-                const formats::PL8Frame& arrow = toolbar_icons.frames[0];
+                // On the province map in scroll mode the routine draws the dashed frame, or 0x2E / 0x2F while a
+                // Cohort order waits for its Cohort / its destination (overlays.hpp, findings section 52), at the
+                // pointer as it draws the arrow.
+                size_t pointer_frame = 0;
+                if (screen == Screen::Province) {
+                    const bool over_bar = province_orig() ? province_toolbar.contains(pointer_lx, pointer_ly)
+                                                          : province_bar.frame.contains(pointer_lx, pointer_ly);
+                    const int id = kProvinceCommands[province_command].id;
+                    const int stage = id >= 30 && id <= 33 ? (order_cohort < 0 ? 1 : 2) : 0;
+                    pointer_frame = static_cast<size_t>(viewer::original_pointer_frame(province_armed && !over_bar, stage));
+                    if (pointer_frame >= toolbar_icons.frames.size() || toolbar_icons.frames[pointer_frame].pixels.empty())
+                        pointer_frame = 0;
+                }
+                const formats::PL8Frame& arrow = toolbar_icons.frames[pointer_frame];
                 for (int iy = 0; iy < arrow.height; ++iy)
                     for (int ix = 0; ix < arrow.width; ++ix) {
                         const uint8_t idx = arrow.pixels[static_cast<size_t>(iy) * arrow.width + ix];

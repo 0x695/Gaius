@@ -70,9 +70,10 @@ inline constexpr uint8_t kOccupied = 0x80;       // a province actor stands here
 inline constexpr uint16_t kPeaceRating = 0x6C3C;  // Phase 7's Peace rating, lowered by an invasion
 
 // 3496:200C: the walk classes of province terrain (index = tile & 0x7F) for
-// armies on land and Cohorts. 0 passes; 1 and 9 block without a class; 2-8
-// block with class 1 << (v - 2) (0x26A8F), which a marching army may wreck.
-// Cohorts also pass 7, 8 and 9.
+// armies on land and Cohorts. 0 passes; 1 and 7 block without a class; the
+// others block with the class actors::blocked_class gives (0x26A8F: 2-6 are
+// 1 << (v - 2), 8 the roads 0x20, 9 the highways 0x40), which a marching army
+// may wreck. Cohorts also pass 7, 8 and 9.
 extern const std::array<uint8_t, 140> kLandClass;
 // 3496:2098: for type 12, water passes and land blocks.
 extern const std::array<uint8_t, 140> kSeaClass;

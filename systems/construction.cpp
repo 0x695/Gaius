@@ -15,7 +15,7 @@ PlacementSpec placement_spec(CommandId id) {
     switch (id) {
         // --- Single-cell seeds (handler writes one `mov es:[bx], imm`) ---
         case CommandId::ReservoirPipe: return {K::DragAutoTiled, 0, 1, 1};  // pipes by drag, a reservoir on water
-        case CommandId::Tower:         return {K::SingleCell, 0x9E, 1, 1};  // handler also writes 0x9F/0x9A/0x9B variants by orientation
+        case CommandId::Tower:         return {K::DragAutoTiled, 0, 1, 1};  // a wall piece becomes its tower: place_tower
         case CommandId::Well:          return {K::SingleCell, 0xB8, 1, 1};
         case CommandId::Fountain:      return {K::SingleCell, 0xBA, 1, 1};
         case CommandId::Housing:       return {K::SingleCell, 0xC8, 1, 1};
@@ -658,6 +658,27 @@ bool place_plaza(model::CityMap& city, int x, int y) {
     uint8_t& flags = city.operational_state[y][x];
     if (t < 0x36 || t > 0x43 || (flags & 0x10)) return false;
     flags |= 0x10;
+    return true;
+}
+
+uint8_t tower_form(uint8_t wall_tile) {
+    switch (wall_tile) {
+        case 0x92: return 0x9E;
+        case 0x93: return 0x9F;
+        case 0x96: return 0x9A;
+        case 0x97: return 0x9B;
+        case 0x98: return 0x9C;
+        case 0x99: return 0x9D;
+        default: return 0;
+    }
+}
+
+bool place_tower(model::CityMap& city, int x, int y) {
+    if (!in_grid(x, y)) return false;
+    uint8_t& t = city.tile[y][x];
+    const uint8_t tower = tower_form(t);
+    if (tower == 0) return false;
+    t = tower;
     return true;
 }
 

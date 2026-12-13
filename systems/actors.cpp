@@ -219,7 +219,7 @@ int try_step(Ctx& c, Rec& a, int dir, const std::array<uint8_t, 256>& table) {
     a.setb(kFollowX, bx);
     a.setb(kFollowY, by);
     a.setw(kBlockedCell, next);
-    a.setb(kBlockedClass, (v >= 2 && v <= 8) ? (1 << (v - 2)) : 0);  // 0x26A8F
+    a.setb(kBlockedClass, blocked_class(v));  // 0x26A8F
     return 0;
 }
 
