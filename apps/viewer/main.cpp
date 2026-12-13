@@ -154,6 +154,8 @@ constexpr int kCityCellPx = 6;
 // The saved scroll of the province view, in whole cells (save words; tools/save_words.hpp).
 constexpr uint16_t kProvinceViewColumn = 0x6CB2;
 constexpr uint16_t kProvinceViewRow = 0x6CB0;
+constexpr uint16_t kCityViewColumn = 0x6CB6;
+constexpr uint16_t kCityViewRow = 0x6CB4;
 
 // Build-mode tool ring: the placeable construction commands, in toolbar
 // order. The drag-built ones (Road/Wall/Tower/Plaza/Clear Area) place one cell per
@@ -773,6 +775,7 @@ int main(int argc, char** argv) {
     bool province_image_dirty = true;
     // The province view opens where the save left it (DS:0x6CB2 / DS:0x6CB0, whole cells): set after each load.
     bool province_view_from_save = true;
+    bool city_view_from_save = true;  // the same for the city view (DS:0x6CB6 / DS:0x6CB4)
     render::RenderPhase render_phase;
 
     // The simulation clock (systems::month), seeded from the save.
@@ -1260,7 +1263,7 @@ int main(int argc, char** argv) {
         sim.random = random;
         install_hooks();
         city_image_dirty = province_image_dirty = true;
-        province_view_from_save = true;
+        province_view_from_save = city_view_from_save = true;
         governor_name = ui::governor_name(state);  // 0x054CA: the loader copies it back
         autosave_countdown = settings.autosave_years;
     };
@@ -3783,14 +3786,21 @@ int main(int argc, char** argv) {
                     render_empire_frame(state.empire, pcam, frame);
                 }
                 if (province_orig()) {
-                    // The original's bar and, with the pointer on a button, its name on the plaque (no minimap is known
-                    // for this view).
+                    // The original's minimap (0x21F86), bar and, with the pointer on a button, its name on the plaque
+                    // -- all three confirmed by DOSBox captures (dispatch findings section 55).
+                    if (have_interface_art && !message_visible() && sim.year_banner <= 0)
+                        viewer::draw_province_minimap(frame, kLogicalW, kLogicalH, state.empire, interface_art,
+                                                      static_cast<int>(pcam.x) / render::kProvincePx,
+                                                      static_cast<int>(pcam.y) / render::kProvincePx);
                     ui::render_original_bar(province_toolbar, province_selected_button(), have_bar_art ? &bar_art : nullptr,
                                             &toolbar_icons, &province_sprites.palette, have_font ? &game_font : nullptr,
                                             model::global_word(state, systems::economy::kFunds), frame, kLogicalW,
                                             kLogicalH);
+                    // Between the icons the plaque reads "No action" (record 0; the DOSBox captures, findings section 55).
                     if (have_interface_art && province_hover >= 0)
-                        viewer::draw_title_plaque(frame, kLogicalW, kLogicalH, interface_art, province_toolbar.label(province_hover));
+                        viewer::draw_title_plaque(frame, kLogicalW, kLogicalH, interface_art, province_toolbar.plaque_label(province_hover));
+                    else if (have_interface_art && province_toolbar.contains(pointer_lx, pointer_ly))
+                        viewer::draw_title_plaque(frame, kLogicalW, kLogicalH, interface_art, ui::kPlaqueNames[0]);
                 } else {
                     const std::string label = province_label();
                     ui::render_bar(province_buttons, province_command, province_bar, frame, kLogicalW, kLogicalH,
@@ -3859,6 +3869,16 @@ int main(int argc, char** argv) {
                     render_phase.barracks_records = &state.table_120;
                     city_image_dirty = true;
                 }
+                if (city_view_from_save) {
+                    // The original's scroll in whole cells (0x066C9 clamps it to 0-80 and 0-89), as the save left it.
+                    if (test_pan_x == 0 && test_pan_y == 0) {
+                        cam.zoom = 1.0;
+                        cam.x = city_cell_px * std::clamp(model::global_word(state, kCityViewColumn), 0, 80);
+                        cam.y = city_cell_px * std::clamp(model::global_word(state, kCityViewRow), 0, 89);
+                        cam.clamp();
+                    }
+                    city_view_from_save = false;
+                }
                 if (city_image_dirty) {
                     render::render_city(state.city, sprites, 0, 0, viewer::kCityW, viewer::kCityH, city_image,
                                         render_phase, &state.objects);
@@ -3868,18 +3888,19 @@ int main(int argc, char** argv) {
                 const int selected_button = tool_armed ? toolbar.index_of(kBuildTools[tool_index]) : -1;
                 if (toolbar.original_bar()) {
                     // The original's own bar and what it draws over the city (viewer/overlays.hpp).
-                    if (have_interface_art && screen == Screen::City) {
+                    // 0x21EBF leaves the minimap out while a message or the new year's banner shows.
+                    if (have_interface_art && screen == Screen::City && !message_visible() && sim.year_banner <= 0) {
                         const int col0 = static_cast<int>(cam.x) / city_cell_px, row0 = static_cast<int>(cam.y) / city_cell_px;
-                        viewer::draw_minimap(frame, kLogicalW, kLogicalH, state.city, col0, row0,
-                                             static_cast<int>(kLogicalW / cam.zoom) / city_cell_px,
-                                             static_cast<int>(cam.visible_h / cam.zoom) / city_cell_px);
+                        viewer::draw_minimap(frame, kLogicalW, kLogicalH, state.city, interface_art, col0, row0);
                     }
                     ui::render_original_bar(toolbar, selected_button, have_bar_art ? &bar_art : nullptr, &toolbar_icons,
                                             &sprites.palette, have_font ? &game_font : nullptr,
                                             model::global_word(state, systems::economy::kFunds), frame, kLogicalW,
                                             kLogicalH);
                     if (have_interface_art && screen == Screen::City && hovered >= 0)
-                        viewer::draw_title_plaque(frame, kLogicalW, kLogicalH, interface_art, toolbar.label(hovered));
+                        viewer::draw_title_plaque(frame, kLogicalW, kLogicalH, interface_art, toolbar.plaque_label(hovered));
+                    else if (have_interface_art && screen == Screen::City && toolbar.contains(pointer_lx, pointer_ly))
+                        viewer::draw_title_plaque(frame, kLogicalW, kLogicalH, interface_art, ui::kPlaqueNames[0]);
                 } else {
                     ui::render(toolbar, selected_button, hovered, viewer::heat_color, frame, kLogicalW, kLogicalH,
                                have_font ? &game_font : nullptr, have_icons ? &toolbar_icons : nullptr,
