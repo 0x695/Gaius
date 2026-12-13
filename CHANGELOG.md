@@ -19,6 +19,11 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 - Android: Find on phone looks through the phone and its SD card for Caesar's files, as a folder or a zip, and Import takes a zip too.
 - Android: Settings > Files > Export saves zips your saves and lets you choose where to put them.
 - A cheat in Settings > Game: 1000 Dn into the city's funds, as often as you like, up to the treasury's 25000.
+- The Tower: on the city's page 1 it turns a piece of wall into a tower for 10 Dn; drag along a wall to raise one on each piece.
+- The original's start screen, in the original's art (funding, skill level, name, load, OK), with Tutorial and Settings above it. Keys: up and down for the funding, left and right for the skill level, Enter for OK, N for the name, L to load, T for the tutorial.
+- The name dialog has an OK button, for a mouse or a finger.
+- On the province map, the original's pointer shows which stage a Cohort's order is at (pick a Cohort, then its target).
+- The playtest bot pipes water from a reservoir on the nearest lake to each fountain, and its career reaches Caesar again with its default settings.
 
 ### Changed
 - Releases are for Windows and the browser only. The Linux, Steam Deck and Android packages are paused: no release carries them, though their code is kept and Linux still builds from source.
@@ -33,6 +38,10 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 - W, A, S and D no longer scroll the map (S is the original's key for the Tribune); the arrow keys, the mouse at the edge and a middle-drag do.
 
 ### Fixed
+- A barbarian army on the province map read walls, gates and the Imperial Highway wrongly: a road made it announce the highway, highways could never be wrecked and gates were wrecked like roads. It now follows the original.
+- Messages answer the buttons as in the original: a left click dismisses one, a right click goes to its place.
+- The name toast no longer stays on screen after the dialog closes, and toasts no longer cover a page's buttons.
+- The browser's saves backup keeps the names of the save slots.
 - Dragging a finger across the map scrolls it with the finger; it moved three to five times as far (a middle-mouse drag on the desktop too).
 - Housing is painted by a one-finger drag on a touch screen, as with a held mouse button.
 - A save's name is confirmed with a two-finger tap or gamepad B (Escape or Back calls the save off), and on a touch screen the name being typed shows at the top, above the keyboard.

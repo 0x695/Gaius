@@ -69,6 +69,14 @@ int name_key(NameEntry& e, NameKey key, char ch = 0);
 // 0x0C859) puts the cursor there. Returns whether it hit anything.
 bool name_click(NameEntry& e, int x, int y);
 
+// Gaius's own, not the original's: an OK button that finishes the dialog as Enter does, so a touch screen (or a
+// player who does not think of Enter) can end it. A 5 x 3 stone panel above the dialog's right end, (0xC0, 0x10),
+// with the P_BLOCKS button the original's dialogs use for OK (frame 0x1D, pressed 0x1E) at (0xD0, 0x20) and "OK"
+// beside it -- above the dialog, not under it, so a phone's on-screen keyboard does not cover it. The whole panel
+// answers the click.
+inline constexpr int kNameOkX = 0xC0, kNameOkY = 0x10, kNameOkCols = 5, kNameOkRows = 3;
+bool name_ok_hit(int x, int y);
+
 struct NameArt {
     formats::PL8Sheet blocks;  // P_BLOCKS.PL8
     formats::Palette palette;  // SHADE.256
@@ -78,7 +86,7 @@ NameArt load_name_art(const std::string& asset_dir);
 
 // Draws the dialog over `rgb` (320 x 200): a 14 x 5 panel at (0x30, 0x40), the
 // arrows (frames 18 and 19), the name in FONT1 at (0x44 + 16i, 0x64) and the
-// cursor, a '-' at (0x44 + 16 x cursor, 0x69).
+// cursor, a '-' at (0x44 + 16 x cursor, 0x69). Then Gaius's OK panel (name_ok_hit).
 void compose_name_entry(const NameEntry& e, const NameArt& art, std::vector<uint8_t>& rgb);
 
 }  // namespace gaius::ui

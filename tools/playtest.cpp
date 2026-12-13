@@ -16,9 +16,15 @@
 // PT_NO_TRIBUNE (never touch the Tribune's duties or the welfare: what an unattended new game is like; with PT_ASSIST the
 // viewer's Tribune: Automatic, apps/viewer/tribune_assist.hpp, does it), PT_PROVINCE, PT_GRADES, PT_HOUSES, PT_TAX, PT_ITAX, PT_UNEMP, PT_MARGIN, PT_PROVINCE_AFTER, PT_ORACLE_AFTER, PT_RANK,
 // PT_SAVE_DIR (milestone saves for the viewer), PT_CHAOS=<seed> [PT_CHAOS_N, PT_CHAOS_GENTLE] (random clicks on top).
+// Water: each block of houses gets a Fountain with its own Reservoir on the nearest water, piped by the rules place_pipe
+// transcribes (no branches, roads crossed only under a straight piece, a reservoir not beside a pipe), checked on a copy
+// with fountain_supply before anything is paid for; blocks no route reaches get wells (PT_WELLS_ONLY: wells everywhere,
+// PT_WELL_STEP). Spare money: PT_PAVE_KEEP (funds kept back before plazas are laid beside the houses, default 6000),
+// PT_CREDIT_CAP (the most the culture and province earmarks hold back, default 2000), PT_IND (which strips are the workshops'; default 1, one strip, which leaves more house ground).
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -48,6 +54,7 @@
 #include "systems/month.hpp"
 #include "systems/plebs.hpp"
 #include "systems/province.hpp"
+#include "systems/service.hpp"
 
 using namespace gaius;
 namespace fs = std::filesystem;
@@ -495,6 +502,7 @@ char city_char(const model::CityState& s, int x, int y) {
     if (t >= 0x36 && t <= 0x43) return '#';
     if (t >= 0x44 && t < 0x5E) return '=';
     if (t == 0xA4 || t == 0xB8) return 'w';
+    if (t >= 0xB9 && t <= 0xBD) return 'f';
     if (t >= 0xC8 && t <= 0xCB) return 'h';
     if (t >= 0xCC && t <= 0xD7) return 'H';
     if (t >= 0xE0 && t <= 0xE7) return 'F';
@@ -630,7 +638,7 @@ struct Bot {
         return k;
     }
     static bool industry_strip(int k) {
-        static const int mode = std::getenv("PT_IND") ? std::atoi(std::getenv("PT_IND")) : 2;
+        static const int mode = std::getenv("PT_IND") ? std::atoi(std::getenv("PT_IND")) : 1;
         if (mode == 0) return k % 3 == 2;
         if (mode == 1) return k == 2;
         if (mode == 2) return k == 2 || k == 6;
@@ -796,6 +804,10 @@ struct Bot {
                 role[b.y0][x] = 'U';
             }
         }
+        // the fountains' ground: their cells, their pipes, and the wells they make unnecessary
+        apply_water_roles();
+        for (const Pt& p : released)
+            if (role[p.y][p.x] == 'u' || role[p.y][p.x] == 'U' || role[p.y][p.x] == 'p') role[p.y][p.x] = 'h';
         // queues
         house_queue.clear();
         oracle_queue.clear();
@@ -830,9 +842,291 @@ struct Bot {
         std::sort(market_queue.begin(), market_queue.end(), by_dist);
         std::sort(reservoir_queue.begin(), reservoir_queue.end(), by_dist);
         std::sort(forum_queue.begin(), forum_queue.end(), by_dist);
-        std::printf("plan: %zu house cells, %zu workshop slots, %zu markets, %zu reservoirs, %zu culture cells, %zu blocks\n",
-                    house_queue.size(), workshop_queue.size(), market_queue.size(), reservoir_queue.size(),
-                    culture_cells.size(), blocks.size());
+        if (!quiet_plan)
+            std::printf("plan: %zu house cells, %zu workshop slots, %zu markets, %zu wells, %zu culture cells, %zu blocks\n",
+                        house_queue.size(), workshop_queue.size(), market_queue.size(), reservoir_queue.size(),
+                        culture_cells.size(), blocks.size());
+    }
+    bool quiet_plan = false;
+
+    // ---- water: a reservoir on the nearest lake or river, a pipe to a fountain ----
+    // A reservoir (command 5) goes only on water and not beside another reservoir or a pipe; a pipe has straight and
+    // corner pieces only, passes under a straight road crosswise, and connects to every pipe, reservoir and fountain
+    // beside it (construction::place_pipe, findings section 46). A fountain waters the cells within six (service::
+    // apply_water) and adds a point of land value within two, but only with its own pipe to a reservoir: one fed through
+    // another fountain runs every other month (fountain_supply, item 49). So each fountain gets its own reservoir and
+    // pipe, which touches nothing but its two ends, and wells stay where no route is to be had.
+    struct WaterRoute {
+        Pt reservoir, fountain;
+        std::vector<Pt> pipe;  // from the fountain's side to the reservoir's
+    };
+    std::vector<WaterRoute> water_routes;
+    std::vector<std::pair<int, int>> water_blocks_failed;
+    int fountain_cost_total = 0;
+
+    static bool pipe_net_tile(uint8_t t) {
+        return (t >= 0x42 && t <= 0x49) || (t >= 0x8A && t <= 0x91) || (t >= 0x72 && t <= 0x75) || t == 0xA0 || t == 0xA1 ||
+               (t >= 0xA4 && t <= 0xA6) || (t >= 0xB9 && t <= 0xBD);
+    }
+    static bool reservoir_water(uint8_t t) {
+        return t < 0x1D || t == 0x4A || t == 0x4E || t == 0x52 || t == 0x56 || t == 0x5A || t == 0x62 || t == 0x66 ||
+               t == 0x6A || t == 0x6E;
+    }
+    static bool in_city(int x, int y) { return x >= 0 && y >= 0 && x < model::kCityW && y < model::kCityH; }
+    bool covered_by_fountain(int x, int y) const {
+        for (const WaterRoute& r : water_routes)
+            if (std::abs(x - r.fountain.x) <= 6 && std::abs(y - r.fountain.y) <= 6) return true;
+        return false;
+    }
+    bool beside_pipe_net(int x, int y) const {
+        static const int dx[4] = {0, 1, 0, -1}, dy[4] = {-1, 0, 1, 0};
+        for (int d = 0; d < 4; ++d)
+            if (in_city(x + dx[d], y + dy[d]) && pipe_net_tile(s.city.tile[y + dy[d]][x + dx[d]])) return true;
+        return false;
+    }
+    // A cell where the plan has, or will have once it is at its widest, a road: road rows and the spines.
+    bool future_road(int x, int y) const {
+        if (!in_city(x, y) || std::abs(x - fx) > max_RW) return false;
+        if (std::find(road_rows.begin(), road_rows.end(), y) != road_rows.end()) return true;
+        int y_lo = model::kCityH, y_hi = 0;
+        for (int r : road_rows) {
+            y_lo = std::min(y_lo, r);
+            y_hi = std::max(y_hi, r);
+        }
+        return is_spine(x) && y >= y_lo && y <= y_hi;
+    }
+    void apply_water_roles() {
+        for (const WaterRoute& r : water_routes) {
+            for (int y = r.fountain.y - 6; y <= r.fountain.y + 6; ++y)
+                for (int x = r.fountain.x - 6; x <= r.fountain.x + 6; ++x)
+                    if (in_city(x, y) && role[y][x] == 'w') role[y][x] = 'h';
+            role[r.fountain.y][r.fountain.x] = 'f';
+            for (const Pt& p : r.pipe)
+                if (role[p.y][p.x] != 'r') role[p.y][p.x] = 'P';
+        }
+    }
+
+    // The cheapest pipe from a fountain at `site` to a reservoir site, over open ground: a house cell given up costs most,
+    // a road crossed least; it never runs beside another pipe, reservoir or fountain, crosses a road (built or planned) only
+    // straight across and where the road itself runs straight, and keeps out of the plan's reserved slots.
+    bool water_route(Pt site, WaterRoute& out) const {
+        static const int dx[4] = {0, 1, 0, -1}, dy[4] = {-1, 0, 1, 0};
+        auto valid_reservoir = [&](int x, int y) {
+            if (!in_city(x, y) || !reservoir_water(s.city.tile[y][x])) return false;
+            for (int d = 0; d < 4; ++d) {
+                const int nx = x + dx[d], ny = y + dy[d];
+                if (in_city(nx, ny) && pipe_net_tile(s.city.tile[ny][nx])) return false;
+            }
+            return true;
+        };
+        // a fountain right on the shore needs no pipe
+        for (int d = 0; d < 4; ++d)
+            if (valid_reservoir(site.x + dx[d], site.y + dy[d])) {
+                out = {{site.x + dx[d], site.y + dy[d]}, site, {}};
+                return true;
+            }
+        auto road_cell = [&](int x, int y) {
+            const uint8_t t = s.city.tile[y][x];
+            return (t >= 0x36 && t <= 0x43) || future_road(x, y) || role[y][x] == 'r';
+        };
+        // step cost into (x, y) heading `d`, or -1
+        auto enter = [&](int x, int y, int d) -> int {
+            if (!in_city(x, y) || x < 1 || y < 1 || x > model::kCityW - 2 || y > model::kCityH - 2) return -1;
+            if (std::abs(x - site.x) + std::abs(y - site.y) == 1 && !(x == site.x + dx[d] && y == site.y + dy[d])) return -1;
+            if (beside_pipe_net(x, y)) return -1;
+            const uint8_t t = s.city.tile[y][x];
+            const bool vertical = d == 0 || d == 2;
+            if (road_cell(x, y)) {
+                // straight across a straight road only
+                if (grass(s, x, y) || (t == 0x37 && vertical) || (t == 0x36 && !vertical)) {
+                    const bool along_x_road = road_cell(x - 1, y) || road_cell(x + 1, y);
+                    const bool along_y_road = road_cell(x, y - 1) || road_cell(x, y + 1);
+                    if (vertical ? (along_y_road || !along_x_road) : (along_x_road || !along_y_road)) return -1;
+                    if (t != 0x1D && !grass(s, x, y) && t != (vertical ? 0x37 : 0x36)) return -1;
+                    return 2;
+                }
+                return -1;
+            }
+            if (!grass(s, x, y)) return -1;
+            const char r = role[y][x];
+            if (r == 'h' || r == 'w') return 6;
+            if (r != 0) return -1;  // reserved: forums, workshops, markets, prefectures, the forum, fountains
+            return culture_region[static_cast<size_t>(y)][static_cast<size_t>(x)] ? 3 : 1;
+        };
+        struct Node {
+            int cost, x, y, dir, len;
+            bool operator>(const Node& o) const { return cost > o.cost; }
+        };
+        const int W = model::kCityW;
+        std::vector<int> best(static_cast<size_t>(W * model::kCityH * 4), 1 << 30), prev(best.size(), -1);
+        auto id = [&](int x, int y, int d) { return static_cast<size_t>((y * W + x) * 4 + d); };
+        std::priority_queue<Node, std::vector<Node>, std::greater<Node>> open;
+        for (int d = 0; d < 4; ++d) {
+            const int nx = site.x + dx[d], ny = site.y + dy[d];
+            const int c = enter(nx, ny, d);
+            if (c < 0) continue;
+            best[id(nx, ny, d)] = c;
+            open.push({c, nx, ny, d, 1});
+        }
+        static const int kMaxCost = 70, kMaxLen = 45;
+        while (!open.empty()) {
+            const Node n = open.top();
+            open.pop();
+            if (n.cost > best[id(n.x, n.y, n.dir)]) continue;
+            const bool on_road = road_cell(n.x, n.y);
+            // a reservoir beside this cell (not back towards the fountain)?
+            if (!on_road) {
+                for (int d = 0; d < 4; ++d) {
+                    const int wx = n.x + dx[d], wy = n.y + dy[d];
+                    if (!valid_reservoir(wx, wy) || std::abs(wx - site.x) + std::abs(wy - site.y) <= 1) continue;
+                    std::vector<Pt> path;
+                    for (int cur = static_cast<int>(id(n.x, n.y, n.dir)); cur >= 0; cur = prev[static_cast<size_t>(cur)])
+                        path.push_back({(cur / 4) % W, (cur / 4) / W});
+                    std::reverse(path.begin(), path.end());
+                    // only the last piece may touch the reservoir
+                    bool ok = true;
+                    for (size_t i = 0; i + 1 < path.size(); ++i)
+                        if (std::abs(path[i].x - wx) + std::abs(path[i].y - wy) == 1) ok = false;
+                    if (!ok) continue;
+                    out = {{wx, wy}, site, path};
+                    return true;
+                }
+            }
+            if (n.len >= kMaxLen) continue;
+            for (int d = 0; d < 4; ++d) {
+                if (on_road && d != n.dir) continue;  // straight on, across the road
+                if ((d + 2) % 4 == n.dir) continue;
+                const int nx = n.x + dx[d], ny = n.y + dy[d];
+                const int step = enter(nx, ny, d);
+                if (step < 0) continue;
+                // no cell beside an earlier cell of the path but its predecessor (a pipe connects to every pipe beside it)
+                bool touches = false;
+                {
+                    int cur = static_cast<int>(id(n.x, n.y, n.dir));
+                    cur = prev[static_cast<size_t>(cur)];
+                    for (int k = 0; cur >= 0 && k < 64; ++k, cur = prev[static_cast<size_t>(cur)]) {
+                        const int px = (cur / 4) % W, py = (cur / 4) / W;
+                        if (std::abs(px - nx) + std::abs(py - ny) <= 1) touches = true;
+                    }
+                }
+                if (touches) continue;
+                const int c = n.cost + step + (d != n.dir ? 3 : 0);
+                if (c > kMaxCost || c >= best[id(nx, ny, d)]) continue;
+                best[id(nx, ny, d)] = c;
+                prev[id(nx, ny, d)] = static_cast<int>(id(n.x, n.y, n.dir));
+                open.push({c, nx, ny, d, n.len + 1});
+            }
+        }
+        return false;
+    }
+
+    // Lays a route the way a player does: the reservoir first (it is refused beside a pipe), the fountain, then the pipe
+    // from the reservoir's end. On `city` (a copy, for the trial) or for real through the viewer's glue.
+    bool lay_route(const WaterRoute& r, model::CityMap* trial, construction::DragState& drag) {
+        auto lay = [&](CommandId tool, Pt p) {
+            if (trial) {
+                if (tool == CommandId::ReservoirPipe) return construction::place_pipe(*trial, drag, p.x, p.y);
+                return construction::place(*trial, tool, p.x, p.y);
+            }
+            const int before = funds();
+            const bool ok = g.place_tool(tool, p.x, p.y);
+            spent["water"] += before - funds();
+            return ok;
+        };
+        if (!lay(CommandId::ReservoirPipe, r.reservoir)) return false;
+        if (!lay(CommandId::Fountain, r.fountain)) return false;
+        for (auto it = r.pipe.rbegin(); it != r.pipe.rend(); ++it)
+            if (!lay(CommandId::ReservoirPipe, *it)) return false;
+        return true;
+    }
+
+    // The trial: on a copy of the city, the route laid, the roads the plan still has to lay across it laid too, and then
+    // the water pass's own trace must give the new fountain a reservoir's level and leave every other fountain its own.
+    bool route_works(const WaterRoute& r) {
+        model::CityMap copy = s.city;
+        construction::DragState drag = g.drag;
+        if (!lay_route(r, &copy, drag)) return false;
+        if (copy.tile[r.reservoir.y][r.reservoir.x] != 0xA4) return false;
+        construction::DragState road_drag;
+        for (const Pt& p : r.pipe) {
+            if (!(future_road(p.x, p.y) || role[p.y][p.x] == 'r')) continue;
+            for (int k = -1; k <= 1; ++k) {
+                const bool row = future_road(p.x - 1, p.y) || future_road(p.x + 1, p.y);
+                const int x = row ? p.x + k : p.x, y = row ? p.y : p.y + k;
+                if (in_city(x, y) && (k == 0 || construction::is_buildable_terrain(copy.tile[y][x])))
+                    construction::place_road(copy, road_drag, x, y);
+            }
+            const uint8_t t = copy.tile[p.y][p.x];
+            if (t != 0x42 && t != 0x43) return false;
+        }
+        if (systems::service::fountain_supply(copy, r.fountain.x, r.fountain.y, false) != 1 ||
+            copy.operational_state[r.fountain.y][r.fountain.x] != 1)
+            return false;
+        for (const WaterRoute& o : water_routes) {
+            const uint8_t t = copy.tile[o.fountain.y][o.fountain.x];
+            if (t < 0xB9 || t > 0xBD) continue;  // being repaired
+            copy.operational_state[o.fountain.y][o.fountain.x] = 0;
+            if (systems::service::fountain_supply(copy, o.fountain.x, o.fountain.y, false) != 1) return false;
+        }
+        return true;
+    }
+
+    // A fountain for the house about to go at (x, y): in the middle of its block of the plan (spine to spine, twelve rows),
+    // on house ground, its pipe the cheapest that works. Returns true when the house will have water from it.
+    bool found_fountain(int x, int y) {
+        const int bi = static_cast<int>(std::floor((x - (fx - 1)) / 12.0)), bj = static_cast<int>(std::floor((y - (fy - 6)) / 12.0));
+        if (std::find(water_blocks_failed.begin(), water_blocks_failed.end(), std::make_pair(bi, bj)) != water_blocks_failed.end())
+            return false;
+        const int cx = fx + 5 + 12 * bi, cy = fy + 12 * bj;
+        std::vector<Pt> sites;
+        for (int ddy = -3; ddy <= 3; ++ddy)
+            for (int ddx = -2; ddx <= 2; ++ddx) {
+                const int sx = cx + ddx, sy = cy + ddy;
+                if (!in_city(sx, sy) || std::abs(sx - x) > 6 || std::abs(sy - y) > 6) continue;
+                if (!grass(s, sx, sy) || (role[sy][sx] != 'h' && role[sy][sx] != 'w') || beside_pipe_net(sx, sy)) continue;
+                sites.push_back({sx, sy});
+            }
+        std::stable_sort(sites.begin(), sites.end(), [&](const Pt& a, const Pt& b) {
+            return std::abs(a.x - cx) * 2 + std::abs(a.y - cy) < std::abs(b.x - cx) * 2 + std::abs(b.y - cy);
+        });
+        int tried = 0;
+        for (const Pt& site : sites) {
+            if (++tried > 8) break;
+            WaterRoute r;
+            if (!water_route(site, r) || !route_works(r)) continue;
+            const int cost = 3 + 10 + 3 * static_cast<int>(r.pipe.size());
+            if (funds() < cost + reserve_funds() || !economy::enough_plebs(s, static_cast<int>(CommandId::ReservoirPipe)))
+                return true;  // a route is there: the houses wait for it rather than take wells
+            if (!lay_route(r, nullptr, g.drag)) {
+                g.note("water: a route that worked on trial was refused");
+                water_routes.push_back(r);  // repaired later
+                return true;
+            }
+            water_routes.push_back(r);
+            fountain_cost_total += cost;
+            quiet_plan = true;
+            plan();
+            quiet_plan = false;
+            return true;
+        }
+        water_blocks_failed.push_back({bi, bj});
+        return false;
+    }
+
+    // What fire and invaders took of a route is laid again, in the same order.
+    void water_repair() {
+        for (const WaterRoute& r : water_routes) {
+            bool broken = s.city.tile[r.reservoir.y][r.reservoir.x] != 0xA4;
+            const uint8_t ft = s.city.tile[r.fountain.y][r.fountain.x];
+            broken = broken || ft < 0xB9 || ft > 0xBD;
+            for (const Pt& p : r.pipe) broken = broken || !pipe_net_tile(s.city.tile[p.y][p.x]);
+            if (!broken || funds() < 200 + 3 * static_cast<int>(r.pipe.size())) continue;
+            if (s.city.tile[r.reservoir.y][r.reservoir.x] != 0xA4) g.place_tool(CommandId::ReservoirPipe, r.reservoir.x, r.reservoir.y);
+            if (grass(s, r.fountain.x, r.fountain.y)) g.place_tool(CommandId::Fountain, r.fountain.x, r.fountain.y);
+            for (auto it = r.pipe.rbegin(); it != r.pipe.rend(); ++it)
+                if (grass(s, it->x, it->y) || (s.city.tile[it->y][it->x] >= 0x36 && s.city.tile[it->y][it->x] <= 0x37))
+                    g.place_tool(CommandId::ReservoirPipe, it->x, it->y);
+        }
     }
 
     // ---- placement helpers, paid for the way a player pays ----
@@ -905,9 +1199,11 @@ struct Bot {
                 break;
             }
         if (!bk || bk->type != 'H') return;
+        static const bool wells_only = std::getenv("PT_WELLS_ONLY") != nullptr;
+        if (!wells_only && (covered_by_fountain(x, y) || found_fountain(x, y))) return;
         const int ry = bk->y0 + bk->h / 2;  // the middle row of a three-row strip, the lower of two
         for (int cx = std::max(0, x - 6); cx <= std::min(model::kCityW - 1, x + 6); ++cx) {
-            if (role[ry][cx] != 'w' || s.city.tile[ry][cx] == 0xB8 || !grass(s, cx, ry)) continue;
+            if (role[ry][cx] != 'w' || s.city.tile[ry][cx] == 0xB8 || !grass(s, cx, ry) || covered_by_fountain(cx, ry)) continue;
             const int before = funds();
             if (g.place_tool(CommandId::Well, cx, ry)) spent["wells"] += before - funds();
         }
@@ -1011,6 +1307,25 @@ struct Bot {
             }
         }
         return n;
+    }
+    // Once the plan is full and the forums are all there (30 is the most the game allows), the forum and prefecture
+    // slots nobody will use are house ground.
+    std::vector<Pt> released;
+    bool release_slots() {
+        const auto c = count();
+        if (RW < max_RW || c.forums < 30) return false;
+        const bool prefectures_too = prefectures_wanted(c) <= prefectures_built;
+        int n = 0;
+        for (int y = 0; y < model::kCityH; ++y)
+            for (int x = 0; x < model::kCityW; ++x) {
+                const char r = role[y][x];
+                if (!(r == 'u' || r == 'U' || (prefectures_too && r == 'p')) || !grass(s, x, y)) continue;
+                role[y][x] = 'h';
+                released.push_back({x, y});
+                house_queue.push_back({x, y});
+                ++n;
+            }
+        return n > 0;
     }
     bool house_cell_free() const {
         for (const Pt& p : house_queue)
@@ -1634,14 +1949,15 @@ struct Bot {
     struct Counts {
         int house_cells = 0, units_now = 0, units_potential = 0;
         int markets = 0, forums = 0, workshops = 0, oracles = 0, schools = 0, theaters = 0, coliseums = 0,
-            hippodromes = 0;
+            hippodromes = 0, heavy = 0;
         int religion = 0, entertainment = 0;  // the culture points, as administration::culture_year counts them
         int road_cells = 0;
     };
 
     Counts count() const {
         Counts c;
-        int market_cells = 0, oracle_cells = 0, school_cells = 0, theater_cells = 0, coliseum_cells = 0, hippo_cells = 0;
+        int market_cells = 0, oracle_cells = 0, school_cells = 0, theater_cells = 0, coliseum_cells = 0, hippo_cells = 0,
+            heavy_cells = 0;
         for (int y = 0; y < model::kCityH; ++y)
             for (int x = 0; x < model::kCityW; ++x) {
                 const uint8_t t = s.city.tile[y][x];
@@ -1659,6 +1975,8 @@ struct Bot {
                     c.religion += 9;
                 } else if (t == 0xF4) {
                     ++market_cells;
+                } else if (t == 0xF3) {
+                    ++heavy_cells;
                 } else if (t == 0xEC || t == 0xED) {
                     ++school_cells;
                 } else if (t == 0xF0) {
@@ -1673,6 +1991,7 @@ struct Bot {
                 }
             }
         c.markets = market_cells / 4;
+        c.heavy = heavy_cells / 16;
         c.oracles = oracle_cells / 2;
         c.schools = school_cells / 4;
         c.theaters = theater_cells / 2;
@@ -1686,7 +2005,7 @@ struct Bot {
     // The monthly jobs sum of the economy step (0x28694), in population units; the multiplier is the saved yearly average.
     int jobs_units(const Counts& c) const {
         const int mult = gw(s, 0x6BE8) / 4 + 1;
-        return (c.workshops * 20 + c.markets * 12) * mult + c.forums * 30;
+        return (c.workshops * 20 + c.heavy * 30 + c.markets * 12) * mult + c.forums * 30;
     }
     // The share of the population (as it will be once the houses have grown) with no work, net of the conscripts.
     double unemployment_if(const Counts& c) const {
@@ -1812,6 +2131,30 @@ struct Bot {
         return c.workshops;
     }
 
+    // Heavy Industry (300 Dn, 4 x 4): the step-101 jobs sum counts each one as 30 jobs times the workshops' multiplier
+    // (0x28694, DS:0x6BEA), and there is no limit of 30 on it; but it holds the land value to 2 within four cells
+    // (apply_heavy_industry's ceiling), so it goes on the culture ground with no house ground within five.
+    int heavy_industry(const Counts& c) {
+        if (c.workshops < 30 && slot_left(workshop_queue, 3, 3)) return 0;  // workshops first: cheaper, and they pay tax
+        const int cost = economy::kConstructionCost[static_cast<size_t>(CommandId::HeavyIndustry)];
+        if (funds() < cost + reserve_funds()) return 0;
+        for (const Pt& p : culture_cells) {
+            bool ok = true;
+            for (int dy = -5; dy <= 8 && ok; ++dy)
+                for (int dx = -5; dx <= 8 && ok; ++dx) {
+                    const int x = p.x + dx, y = p.y + dy;
+                    if (!in_city(x, y)) continue;
+                    const bool inside = dx >= 0 && dx < 4 && dy >= 0 && dy < 4;
+                    if (inside && !culture_region[static_cast<size_t>(y)][static_cast<size_t>(x)]) ok = false;
+                    const uint8_t t = s.city.tile[y][x];
+                    if (role[y][x] == 'h' || role[y][x] == 'w' || role[y][x] == 'f' || (t >= 0xC8 && t <= 0xD7)) ok = false;
+                }
+            if (!ok || !construction::can_place(s.city, CommandId::HeavyIndustry, p.x, p.y)) continue;
+            return put(CommandId::HeavyIndustry, p.x, p.y, "heavy industry") ? 1 : 0;
+        }
+        return 0;
+    }
+
     // One batch of jobs. `exhausted` is set when no slot of any kind is left in reach (the ring has to grow), as opposed
     // to a slot that could not be paid for.
     int add_jobs(const Counts& c, bool& exhausted) {
@@ -1821,6 +2164,7 @@ struct Bot {
         if (n == 0) n = markets_n(1, reach);
         if (n == 0 && c.forums < 30) n = more_forums(1, reach);
         if (n == 0 && c.workshops < 30) n = workshops_n(1, reach);
+        if (n == 0) n = heavy_industry(c);
         exhausted = n == 0 && !(c.workshops < 30 && slot_left(workshop_queue, 3, 3)) &&
                     !(c.forums < 30 && slot_left(forum_queue, 2, 2)) && !slot_left(market_queue, 2, 2);
         if (exhausted) exhausted = false;  // house ground can always be given over to a market
@@ -1870,6 +2214,11 @@ struct Bot {
                 did = add_houses(4);
                 room -= did * per_cell;
                 exhausted = did == 0 && !house_cell_free();
+                if (exhausted && release_slots()) {
+                    exhausted = false;
+                    did = add_houses(4);
+                    room -= did * per_cell;
+                }
             } else if (did == 0) {
                 break;  // the plebs for more upkeep aren't there yet
             }
@@ -1877,6 +2226,7 @@ struct Bot {
                 std::printf("   grow: forums %d/%d unemployment %.2f room %.1f did %d exhausted %d funds %d floor %d", c.forums, forums_wanted(c), unemployment_if(c), room, did, (int)exhausted, funds(), floor_funds), std::putchar(10);
             if (did == 0) {
                 if (!exhausted) break;  // slots there, but no money for them
+                if (release_slots()) continue;
                 ++failures;
                 // the plan is full: widen it, a wider city needs more forums to carry the network to its edges
                 if (RW < max_RW) {
@@ -2088,6 +2438,43 @@ struct Bot {
         return years_to_peace <= culture_lead_years || years_in() >= 8;
     }
 
+    // Money the city cannot use otherwise (Rome takes 60 % of a profit while the funds are over 500, and they stop at 25000)
+    // goes into plazas: a paved road piece adds a point of land value to the cells beside it (apply_tile_36_3b reads the
+    // 0x10 bit place_plaza sets), and a tenement (0xCB) needs more than 4 to pair into the bigger houses that hold twice the
+    // people -- which is what Prosperity's population cap counts. Road pieces beside the houses lowest in land value first.
+    int pave_for_houses() {
+        static const int keep = std::getenv("PT_PAVE_KEEP") ? std::atoi(std::getenv("PT_PAVE_KEEP")) : 6000;
+        const int cost = economy::kConstructionCost[static_cast<size_t>(CommandId::Plaza)];
+        int budget = (funds() - keep - reserve_funds()) / std::max(1, cost);
+        if (budget <= 0) return 0;
+        budget = std::min(budget, 60);
+        struct Cand {
+            int score, x, y;
+        };
+        std::vector<Cand> cands;
+        for (int y = 1; y < model::kCityH - 1; ++y)
+            for (int x = 1; x < model::kCityW - 1; ++x) {
+                const uint8_t t = s.city.tile[y][x];
+                if (t < 0x36 || t > 0x3B || (s.city.operational_state[y][x] & 0x10)) continue;
+                int score = 0;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const uint8_t h = s.city.tile[y + dy][x + dx];
+                        if (h < 0xC8 || h > 0xD7) continue;
+                        const int lv = static_cast<int8_t>(s.city.land_value[y + dy][x + dx]);
+                        score += h <= 0xCB ? (lv >= 2 && lv <= 4 ? 10 : 3) : (h <= 0xD0 ? 2 : 1);
+                    }
+                if (score > 0) cands.push_back({score, x, y});
+            }
+        std::stable_sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
+        int n = 0;
+        for (const Cand& c : cands) {
+            if (n >= budget) break;
+            if (put(CommandId::Plaza, c.x, c.y, "plazas")) ++n;
+        }
+        return n;
+    }
+
     void act() {
         if (stage == 0) return setup();
         // what costs nothing, every month
@@ -2099,6 +2486,7 @@ struct Bot {
         salary_policy();
         maybe_build_fort();
         repair_city();
+        water_repair();
         tax_controller();
         const Counts c = count();
         conscription_controller(c, last_worst_unrest);
@@ -2107,6 +2495,11 @@ struct Bot {
         const double free_funds = std::max(0, funds() - reserve - static_cast<int>(credit_province + credit_culture));
         if (province_active(c)) credit_province += share_province * free_funds;
         if (culture_active(c)) credit_culture += share_culture_now() * free_funds;
+        // Earmarks never need more than a few buildings' worth: an unspent one (no site left for an oracle, a province
+        // finished but for a stretch it cannot reach) must not hold back the money that rebuilds what fire and invaders took.
+        static const double credit_cap = std::getenv("PT_CREDIT_CAP") ? std::atof(std::getenv("PT_CREDIT_CAP")) : 2000.0;
+        credit_culture = std::min(credit_culture, credit_cap);
+        credit_province = std::min(credit_province, credit_cap);
         if (!province_active(c)) credit_province = 0;
         if (!culture_active(c)) credit_culture = 0;
         if (province_active(c) && credit_province >= 30) {
@@ -2131,6 +2524,7 @@ struct Bot {
         // the rest of the money grows the city
         const int floor_funds = reserve + static_cast<int>(credit_province + credit_culture);
         if (funds() > floor_funds + 30) grow(floor_funds);
+        pave_for_houses();
         tribune();  // the duties for what has just been built
         // a stall: money in hand and nothing built for a year
         {
@@ -3081,6 +3475,8 @@ int main(int argc, char** argv) {
                 std::putchar(10);
             }
         }
+        std::printf("water (this province): %zu fountains with their own reservoir, %zu blocks left to wells\n",
+                    bot->water_routes.size(), bot->water_blocks_failed.size());
         for (const auto& [k, v] : game.refusals) std::printf("refusal: %s x%d\n", k.c_str(), v);
         for (const auto& [k, v] : bot->spent) std::printf("spent on %s: %d Dn\n", k.c_str(), v);
         if (!career.empty()) {
