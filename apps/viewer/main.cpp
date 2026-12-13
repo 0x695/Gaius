@@ -145,6 +145,9 @@ constexpr int kWorldH = kMapH * kCellPx;
 // With the game's sprites available the city uses its real 16 px cells
 // (render::kCellPx) for every layer, so camera and clicks share one scale.
 constexpr int kCityCellPx = 6;
+// The saved scroll of the province view, in whole cells (save words; tools/save_words.hpp).
+constexpr uint16_t kProvinceViewColumn = 0x6CB2;
+constexpr uint16_t kProvinceViewRow = 0x6CB0;
 
 // Build-mode tool ring: the placeable construction commands, in toolbar
 // order. The drag-built ones (Road/Wall/Plaza/Clear Area) place one cell per
@@ -762,6 +765,8 @@ int main(int argc, char** argv) {
     bool city_image_dirty = true;  // re-rendered whenever build mode or time changes the grid
     formats::IndexedImage province_image;
     bool province_image_dirty = true;
+    // The province view opens where the save left it (DS:0x6CB2 / DS:0x6CB0, whole cells): set after each load.
+    bool province_view_from_save = true;
     render::RenderPhase render_phase;
 
     // The simulation clock (systems::month), seeded from the save.
@@ -1247,6 +1252,7 @@ int main(int argc, char** argv) {
         sim.random = random;
         install_hooks();
         city_image_dirty = province_image_dirty = true;
+        province_view_from_save = true;
         governor_name = ui::governor_name(state);  // 0x054CA: the loader copies it back
         autosave_countdown = settings.autosave_years;
     };
@@ -3667,6 +3673,15 @@ int main(int argc, char** argv) {
                                ui::tr(kFigures[std::clamp(hall_hover, 0, 8)]));
                 ui::render_strip(screen_tabs, 3, strip, frame, kLogicalW, kLogicalH, page_metrics, font);
             } else if (save_mode && screen == Screen::Province) {
+                if (province_view_from_save) {
+                    // The original's scroll, in whole cells (0x066FE clamps it to 0-20 and 0-29); the DOSBox captures
+                    // of 2026-12-12 show exactly these cells (dispatch findings, the province view against captures).
+                    pcam.zoom = 1.0;
+                    pcam.x = render::kProvincePx * std::clamp(model::global_word(state, kProvinceViewColumn), 0, 20);
+                    pcam.y = render::kProvincePx * std::clamp(model::global_word(state, kProvinceViewRow), 0, 29);
+                    pcam.clamp();
+                    province_view_from_save = false;
+                }
                 if (have_province_sprites) {
                     if (province_image_dirty) {
                         render::render_province(state.empire, province_sprites, state.objects, province_image);

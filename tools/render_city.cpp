@@ -10,6 +10,8 @@
 // Without a rectangle it draws the whole 100x100 city (1600x1600 pixels).
 // --steps N first runs N simulation steps (systems::month::run_step, walkers
 // included) and lists the city walkers it leaves.
+// --province draws the save's province instead (render/province_render.hpp):
+// the whole 40 x 40 map, 640 x 640 pixels, with its armies and Cohorts.
 
 #include <cstdio>
 #include <cstdlib>
@@ -21,6 +23,7 @@
 #include "formats/save/save.hpp"
 #include "model/city_state.hpp"
 #include "render/city_render.hpp"
+#include "render/province_render.hpp"
 #include "stb_image_write.h"
 #include "systems/month.hpp"
 
@@ -28,16 +31,19 @@ using namespace gaius;
 
 int main(int argc, char** argv) {
     int steps = 0;
+    bool province = false;
     std::vector<char*> args;
     for (int i = 0; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--steps") == 0 && i + 1 < argc) {
+        if (std::strcmp(argv[i], "--province") == 0) {
+            province = true;
+        } else if (std::strcmp(argv[i], "--steps") == 0 && i + 1 < argc) {
             steps = std::atoi(argv[++i]);
         } else {
             args.push_back(argv[i]);
         }
     }
     if (args.size() != 4 && args.size() != 8) {
-        std::fprintf(stderr, "usage: %s <CAESARxx.SAV> <asset_dir> <out.png> [col row cols rows] [--steps N]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <CAESARxx.SAV> <asset_dir> <out.png> [col row cols rows] [--steps N] [--province]\n", argv[0]);
         return 1;
     }
     int col = 0, row = 0, cols = model::kCityW, rows = model::kCityH;
@@ -64,6 +70,24 @@ int main(int argc, char** argv) {
                 std::printf("  slot %2zu: type %2d state %2d at cell (%d,%d), heading for (%d,%d), frame %d\n", i, a.type(),
                             a.state(), a.screen_x() / 16, a.screen_y() / 16, a.raw_x(), a.raw_y(), a.frame());
             }
+        }
+        if (province) {
+            const render::ProvinceSprites ps = render::load_province_sprites(args[2]);
+            formats::IndexedImage img;
+            render::render_province(state->empire, ps, state->objects, img);
+            std::vector<uint8_t> rgb(static_cast<size_t>(img.width) * img.height * 3);
+            for (size_t i = 0; i < img.pixels.size(); ++i) {
+                const formats::RGB& c = ps.palette.colors[img.pixels[i]];
+                rgb[i * 3] = c.r;
+                rgb[i * 3 + 1] = c.g;
+                rgb[i * 3 + 2] = c.b;
+            }
+            if (!stbi_write_png(args[3], img.width, img.height, 3, rgb.data(), img.width * 3)) {
+                std::fprintf(stderr, "failed to write %s\n", args[3]);
+                return 3;
+            }
+            std::printf("wrote %s (the province, %dx%d)\n", args[3], img.width, img.height);
+            return 0;
         }
         const render::CitySprites sprites = render::load_city_sprites(args[2]);
         formats::IndexedImage img;
