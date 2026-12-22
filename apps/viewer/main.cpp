@@ -862,6 +862,15 @@ int main(int argc, char** argv) {
             show_place_toast(text, province_watch.x, province_watch.y, 8000);
         std::printf("province: %s (%d,%d)\n", viewer::province_event_text(event), province_watch.x, province_watch.y);
     };
+    // Barbarians or rioters wrecking the city (guidance.hpp).
+    viewer::WreckWatch wreck_watch;
+    const auto watch_wrecks = [&]() {
+        const char* words = wreck_watch.look(state);
+        if (!words || !screenshot_path.empty()) return;
+        show_place_toast(ui::tr(words), wreck_watch.x, wreck_watch.y, 8000);
+        toast_city = true;
+        std::printf("city: %s (%d,%d)\n", words, wreck_watch.x, wreck_watch.y);
+    };
     bool unrest_warned = false;  // the taxes and the conscription breed unrest, and the player has been told
     // What the month took away (guidance.hpp), said at its end with a click to the place; and once a year a rating the
     // city's size holds back. The original says neither (a fire or collapse one time in five, a folded tent never).
@@ -924,6 +933,7 @@ int main(int argc, char** argv) {
         if (toast_game_frames > 0) --toast_game_frames;
         if (!systems::month::run_frame(state, sim)) return false;
         watch_province(false);
+        watch_wrecks();
         city_image_dirty = true;
         province_image_dirty = true;
         if (sim.month != month_before) report_month();
@@ -1269,6 +1279,7 @@ int main(int argc, char** argv) {
         sim.random = random;
         install_hooks();
         province_watch.reset();
+        wreck_watch.reset();
         unrest_warned = false;
         losses.clear();
         city_image_dirty = province_image_dirty = true;
@@ -1362,6 +1373,7 @@ int main(int argc, char** argv) {
         city_image_dirty = province_image_dirty = true;
         province_view_from_save = city_view_from_save = true;
         province_watch.reset();
+        wreck_watch.reset();
         unrest_warned = false;
         losses.clear();
         governor_name = ui::governor_name(state);  // 0x054CA: the loader copies it back

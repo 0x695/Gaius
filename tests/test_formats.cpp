@@ -4923,11 +4923,27 @@ void test_tutorial() {
         CHECK(viewer::tutorial_advice_due(census, 400, 500, 3, given) == TutorialAdvice::Workshops);
         census.best_workshop = 2;
         CHECK(viewer::tutorial_advice_due(census, 400, 500, 3, given) == TutorialAdvice::None);
+        // Barbarians come before everything else.
+        census.armies = 1;
+        census.people_tax = 7;
+        given[static_cast<size_t>(TutorialAdvice::PeopleTax)] = false;
+        CHECK(viewer::tutorial_advice_due(census, 400, 500, 0, given) == TutorialAdvice::Barbarians);
+        given[static_cast<size_t>(TutorialAdvice::Barbarians)] = true;
+        CHECK(viewer::tutorial_advice_due(census, 400, 500, 0, given) == TutorialAdvice::PeopleTax);
+        // At the promotion step the line above the goal says what a city that lost ground needs.
+        const int last_goal = step_of(TutorialGoal::Promotion);
+        census.rubble = 29;
+        census.population = 1132;
+        CHECK(viewer::tutorial_reserve_line(last_goal, census) == "Clear the rubble and build again");
+        census.rubble = 0;
+        CHECK(viewer::tutorial_reserve_line(last_goal, census) == "More people raise your ratings");
+        census.population = 2000;
+        CHECK(viewer::tutorial_reserve_line(last_goal, census).empty());
         for (const char* code : {"en", "de", "fr"}) {
             if (std::string(code) != "en")
                 ui::set_catalog(ui::parse_catalog(code, ui::embedded_language_file(std::string(code) + ".txt")));
             for (TutorialAdvice a : {TutorialAdvice::PeopleTax, TutorialAdvice::IndustryTax, TutorialAdvice::Losses,
-                                     TutorialAdvice::Workshops}) {
+                                     TutorialAdvice::Workshops, TutorialAdvice::Barbarians}) {
                 const ui::Page page = viewer::tutorial_advice_page(a, *st, 0, 0);
                 size_t widest = page.title.size();
                 for (const ui::PanelRow& row : page.rows)
@@ -8647,6 +8663,57 @@ static void test_guidance() {
     set_global_word(*st, 0x6C10, 600);  // 2400 people: neither is held
     set_global_word(*st, admin::kProsperity, 14);
     CHECK(viewer::rating_cap_text(viewer::rating_cap(*st)) == nullptr);
+
+    // A barbarian walking through the city (2026-12-22: one took 57 house cells and a Forum unnoticed): said once a
+    // raid, at the first building that falls beside it, and what to do when there is no Barracks.
+    {
+        const auto raided = std::make_unique<gaius::model::CityState>(*st);
+        for (auto& a : raided->objects) a = gaius::model::Actor{};
+        for (auto& row : raided->city.tile) row.fill(0x1D);
+        set_global_word(*raided, 0x6C9C, 0);
+        for (int x = 10; x < 14; ++x) raided->city.tile[20][x] = 0xC9;
+        raided->city.tile[60][60] = 0xC9;
+        viewer::WreckWatch wrecks;
+        CHECK(wrecks.look(*raided) == nullptr);
+        raided->city.tile[60][60] = 0xA7;  // rubble with no one there: the month's account tells that
+        CHECK(wrecks.look(*raided) == nullptr);
+        auto& walker = raided->objects[1].raw;
+        walker[0x02] = static_cast<uint8_t>(9 * 16);
+        walker[0x04] = static_cast<uint8_t>((20 * 16) & 0xFF);
+        walker[0x05] = static_cast<uint8_t>((20 * 16) >> 8);
+        walker[0x06] = 1;
+        walker[0x07] = 5;
+        walker[0x31] = gaius::systems::actors::kInvade;
+        raided->city.tile[20][10] = 0xAA;
+        const char* words = wrecks.look(*raided);
+        CHECK(words && std::string(words) == "Barbarians! Build a Barracks (click)" && wrecks.x == 10 && wrecks.y == 20);
+        raided->city.tile[20][11] = 0xAA;
+        CHECK(wrecks.look(*raided) == nullptr);  // once a raid
+        walker[0x06] = 0;
+        CHECK(wrecks.look(*raided) == nullptr);
+        walker[0x06] = 1;
+        set_global_word(*raided, 0x6C9C, 1);
+        raided->city.tile[20][12] = 0xA7;
+        words = wrecks.look(*raided);
+        CHECK(words && std::string(words) == "Barbarians wreck the city (click)");
+        walker[0x06] = 0;
+        wrecks.look(*raided);
+        walker[0x06] = 1;
+        walker[0x31] = gaius::systems::actors::kRiot;
+        walker[0x02] = static_cast<uint8_t>(12 * 16);
+        raided->city.tile[20][13] = 0xA7;
+        words = wrecks.look(*raided);
+        CHECK(words && std::string(words) == "Rioters wreck the city (click)");
+        for (const bool riot : {false, true})
+            for (const bool barracks : {false, true})
+                for (const char* language : {"en", "de", "fr"}) {
+                    if (std::string(language) != "en")
+                        gaius::ui::set_catalog(gaius::ui::parse_catalog(
+                            language, gaius::ui::embedded_language_file(std::string(language) + ".txt")));
+                    CHECK(std::string(gaius::ui::tr(viewer::wreck_text(riot, barracks))).size() <= 38);
+                    gaius::ui::set_catalog(gaius::ui::Catalog{"en", "English", {}});
+                }
+    }
 
     // What the month took away: the tally names the main cause and its last place; every line fits in every language.
     using Loss = gaius::systems::month::SimState::Loss;
