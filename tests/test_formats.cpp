@@ -8517,6 +8517,25 @@ static void test_guidance() {
     CHECK(says(viewer::city_refusal(city, CommandId::Housing, 0, 30, 10), "Something is in the way"));
     CHECK(says(viewer::city_refusal(city, CommandId::Housing, 0, 32, 10), nullptr));  // painting over the plots
     CHECK(says(viewer::city_refusal(city, CommandId::Well, 0, 32, 10), "Something is in the way"));
+    // The preview's marks: exactly the cells of the footprint that stop it, off the map included.
+    {
+        using Cells = std::vector<std::pair<int, int>>;
+        const auto blocked = [&](CommandId tool, int grade, int x, int y) {
+            return viewer::blocked_cells(city, tool, grade, x, y);
+        };
+        CHECK(blocked(CommandId::Market, 0, 50, 50).empty());
+        CHECK(blocked(CommandId::Market, 0, 29, 9) == (Cells{{30, 10}}));
+        CHECK(blocked(CommandId::Workshop, 0, 30, 10) == (Cells{{30, 10}, {32, 10}}));
+        CHECK(blocked(CommandId::Forum, 0, 9, 9) == (Cells{{10, 10}}));
+        CHECK(blocked(CommandId::Market, 0, gaius::model::kCityW - 1, 50) ==
+              (Cells{{gaius::model::kCityW, 50}, {gaius::model::kCityW, 51}}));
+        CHECK(blocked(CommandId::Housing, 0, 32, 10).empty());
+        CHECK(blocked(CommandId::Well, 0, 32, 10) == (Cells{{32, 10}}));
+        CHECK(blocked(CommandId::Road, 0, 30, 10).empty() && blocked(CommandId::ClearArea, 0, 30, 10).empty());
+        // It marks nothing exactly where the engine's own gate lets the building through.
+        for (int x = 0; x < 45; ++x)
+            CHECK(blocked(CommandId::Market, 0, x, 9).empty() == construction::can_place(city, CommandId::Market, x, 9));
+    }
     // The footprint counts, and a Forum's grows with its grade.
     CHECK(viewer::command_footprint(CommandId::Forum, 0) == std::make_pair(2, 2) &&
           viewer::command_footprint(CommandId::Forum, 7) == std::make_pair(4, 4));

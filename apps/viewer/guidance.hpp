@@ -84,6 +84,27 @@ inline const char* city_refusal(const model::CityMap& city, systems::constructio
     return "It cannot be built there";
 }
 
+// The cells of a building's footprint at (x, y) that stop it being placed there: ground outside the construction
+// gate (water, rubble, something standing) and cells off the map. The preview marks them (overlays.hpp) -- Gaius's
+// own aid; the original has no such mark. Empty when the footprint is clear, for the drag-built commands (which
+// refuse cell by cell) and for Housing over the plots already there. Money and the building limits are no cell's fault.
+inline std::vector<std::pair<int, int>> blocked_cells(const model::CityMap& city, systems::construction::CommandId tool,
+                                                      int forum_grade, int x, int y) {
+    namespace construction = systems::construction;
+    using Kind = construction::PlacementKind;
+    std::vector<std::pair<int, int>> cells;
+    const Kind kind = construction::placement_spec(tool).kind;
+    if (kind != Kind::SingleCell && kind != Kind::MultiCell && kind != Kind::VariantSelected) return cells;
+    const auto inside = [](int cx, int cy) { return cx >= 0 && cy >= 0 && cx < model::kCityW && cy < model::kCityH; };
+    if (tool == construction::CommandId::Housing && inside(x, y) && city.tile[y][x] >= 0xC8 && city.tile[y][x] <= 0xD7)
+        return cells;
+    const auto [w, h] = command_footprint(tool, forum_grade);
+    for (int cy = y; cy < y + h; ++cy)
+        for (int cx = x; cx < x + w; ++cx)
+            if (!inside(cx, cy) || !construction::is_buildable_terrain(city.tile[cy][cx])) cells.emplace_back(cx, cy);
+    return cells;
+}
+
 // A town on the province map, smallest to largest 1-4; 0 for anything else.
 inline int town_grade(uint8_t tile) {
     switch (tile & 0x7F) {

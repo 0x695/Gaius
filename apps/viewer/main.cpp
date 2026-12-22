@@ -4270,6 +4270,29 @@ int main(int argc, char** argv) {
                     else if (seed.tile == 0)
                         viewer::draw_dashed_frame(frame, kLogicalW, kLogicalH, sx, sy, static_cast<int>(city_cell_px * cam.zoom),
                                                   static_cast<int>(city_cell_px * cam.zoom));
+                    // Gaius's own (guidance.hpp): which cells of the footprint are in the way. A cell past the edge of
+                    // the map is off the screen, so it shows as a red line along that edge instead.
+                    const int size = static_cast<int>(city_cell_px * cam.zoom);
+                    const int line = std::max(1, static_cast<int>(cam.zoom));
+                    const auto on_bar = [&](int px, int py) { return toolbar.contains(px, py); };
+                    for (const auto& [bx, by] : viewer::blocked_cells(state.city, tool, forum_grade, cell_x, cell_y)) {
+                        const int in_x = std::clamp(bx, 0, model::kCityW - 1), in_y = std::clamp(by, 0, model::kCityH - 1);
+                        int mx = static_cast<int>((in_x * city_cell_px - cam.x) * cam.zoom);
+                        int my = static_cast<int>((in_y * city_cell_px - cam.y) * cam.zoom);
+                        if (in_x == bx && in_y == by) {
+                            viewer::draw_blocked_mark(frame, kLogicalW, kLogicalH, mx, my, size, line, on_bar);
+                            continue;
+                        }
+                        // A filled strip, two lines thick, on the outer side of the map's last cell.
+                        const int thick = 2 * line;
+                        const int sw = bx != in_x ? thick : size, sh = by != in_y ? thick : size;
+                        if (bx > in_x) mx += size - thick;
+                        if (by > in_y) my += size - thick;
+                        for (int oy = 0; oy < sh; oy += line)
+                            for (int ox = 0; ox < sw; ox += line)
+                                viewer::draw_blocked_mark(frame, kLogicalW, kLogicalH, mx + ox, my + oy, line, line,
+                                                          on_bar);
+                    }
                     // 0x2141D: the cost, 1 to 3 digits, at the cell's left two rows down (not for a Fort at the far right).
                     const std::string cost = std::to_string(systems::economy::construction_cost(tool, forum_grade));
                     if (have_font) ui::draw_game_text(frame, kLogicalW, kLogicalH, sx, sy + 2, cost.c_str(), 1, game_font);

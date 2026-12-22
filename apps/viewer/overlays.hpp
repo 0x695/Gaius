@@ -451,4 +451,23 @@ inline void draw_dashed_frame(std::vector<uint8_t>& rgb, int fw, int fh, int sx,
     }
 }
 
+// Gaius's own mark on a cell that stops the building in hand (guidance.hpp, blocked_cells): a thin frame in the red
+// of the original's dashed frame, `size` screen pixels square with its top left at (sx, sy), `line` pixels thick.
+// The original has no such mark. `covered(x, y)` keeps it off the control bar.
+template <typename Covered>
+inline void draw_blocked_mark(std::vector<uint8_t>& rgb, int fw, int fh, int sx, int sy, int size, int line,
+                              Covered covered) {
+    for (int dy = 0; dy < size; ++dy) {
+        for (int dx = 0; dx < size; ++dx) {
+            if (dx >= line && dy >= line && dx < size - line && dy < size - line) continue;
+            const int px = sx + dx, py = sy + dy;
+            if (px < 0 || py < 0 || px >= fw || py >= fh || covered(px, py)) continue;
+            const size_t i = (static_cast<size_t>(py) * fw + px) * 3;
+            rgb[i] = 167;
+            rgb[i + 1] = 19;
+            rgb[i + 2] = 18;
+        }
+    }
+}
+
 }  // namespace gaius::viewer
