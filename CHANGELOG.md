@@ -9,6 +9,8 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 ### Added
 - With a building in hand on the city map, a red frame marks each cell of its footprint that is in the way (water, rubble, a road or a building, the edge of the map). The original has no such mark.
 - With Workshop or Forum in hand on the city map, the goods or Forum type chosen is named under the cost ("Workshop - Wheat"), and building a second Workshop of the same goods says so: each of them then earns less.
+- **Barbarians in the city.** When barbarians or rioters pull down a building, a line says so once a raid, with a click to the place; without a Barracks it says to build one. The tutorial has a page for the first army sighted (a Barracks, the Cohort, clearing the rubble), and at its last step a line says when rubble or a smaller city is holding the ratings back.
+- The tutorial's road page asks for 12 cells, as its goal does (it said twenty).
 - **What the month took away.** At each month's end a line says how many houses and buildings went and why -- tents folded on poor land, houses fallen to unrest, buildings fallen for want of upkeep, fires -- and a click goes to the place. The original shows a fire or a collapse one time in five and a folded tent never.
 - **A rating the city's size holds back.** Prosperity can rise only 2 for each 400 people and Culture 2 for each 200; once a year, when one of them stands at that limit below what Rome asks, a line says how many people it needs ("Prosperity needs more people - 2000").
 - Gaius says why a building or a road was refused: rubble to clear first, water or something in the way, the edge of the map, not enough money (and when Rome sends its one-time 500 Dn). The original says nothing.

@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "model/city_state.hpp"
+#include "systems/actors.hpp"
 #include "systems/administration.hpp"
 #include "systems/construction.hpp"
 #include "systems/economy.hpp"
@@ -360,6 +361,65 @@ inline const char* loss_text(int cause, bool one) {
     if (cause == 2) return "buildings fell - upkeep (click)";
     return "buildings burned (click)";
 }
+
+// ---- Buildings wrecked by the walkers that wreck: barbarians who got into the city, and rioters. The original says
+// "Barbarians are entering the city" once, as they arrive, and nothing as they walk through it; in a play-test
+// (2026-12-22) one of them took 57 house cells and a Forum over two years, unnoticed.
+inline const char* wreck_text(bool riot, bool barracks) {
+    if (riot) return "Rioters wreck the city (click)";
+    if (barracks) return "Barbarians wreck the city (click)";
+    return "Barbarians! Build a Barracks (click)";
+}
+struct WreckWatch {
+    std::vector<uint8_t> tiles;  // the city at the last look; empty: not looked yet
+    bool told = false;           // once a raid: cleared when no wrecker is left in the city
+    int x = 0, y = 0;            // where the first building fell
+
+    void reset() {
+        tiles.clear();
+        told = false;
+    }
+    // Called after every simulation step. The words to show, in English for ui::tr, or nullptr.
+    const char* look(const model::CityState& state) {
+        const model::CityMap& city = state.city;
+        constexpr size_t N = static_cast<size_t>(model::kCityW) * model::kCityH;
+        const bool first = tiles.size() != N;
+        if (first) tiles.assign(N, 0);
+        bool raid = false, riot = false, hit = false;
+        for (const model::Actor& a : state.objects) {
+            if (!city_wrecker(a)) continue;
+            raid = true;
+        }
+        for (int cy = 0; cy < model::kCityH; ++cy) {
+            for (int cx = 0; cx < model::kCityW; ++cx) {
+                uint8_t& was = tiles[static_cast<size_t>(cy) * model::kCityW + cx];
+                const uint8_t is = city.tile[cy][cx];
+                if (was == is) continue;
+                const bool fell = !first && was >= 0xC8 && city_rubble_tile(is);
+                was = is;
+                if (!fell || told || hit) continue;
+                for (const model::Actor& a : state.objects) {
+                    if (!city_wrecker(a) || std::abs((a.screen_x() >> 4) - cx) > 3 || std::abs((a.screen_y() >> 4) - cy) > 3)
+                        continue;
+                    hit = true;
+                    riot = a.state() != systems::actors::kInvade;
+                    x = cx;
+                    y = cy;
+                    break;
+                }
+            }
+        }
+        if (!raid) told = false;
+        if (!hit) return nullptr;
+        told = true;
+        return wreck_text(riot, model::global_word(state, 0x6C9C) > 0);
+    }
+    static bool city_wrecker(const model::Actor& a) {
+        return a.active() != 0 && a.type() < systems::province::kArmyType &&
+               (a.state() == systems::actors::kInvade || a.state() == systems::actors::kRiot ||
+                a.state() == systems::actors::kRiotPause);
+    }
+};
 
 // ---- Ratings the city's size holds back (administration::population_cap): Prosperity can't pass 2 for each 100
 // population units, Culture 2 for each 50. A player who built ten temples saw Culture stand still and never knew why.

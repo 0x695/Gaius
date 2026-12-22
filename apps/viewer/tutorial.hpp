@@ -107,7 +107,7 @@ inline constexpr TutorialStep kTutorialSteps[] = {
      TutorialAlt::Touch},
     {TutorialGoal::Roads, "Lay 12 cells of road", "Roads",
      {"Houses grow only where the Forum's citizens pass, and those keep to the roads.",
-      "Choose Road and drag it from beside the Forum, some twenty cells. Leave room on both sides for houses.",
+      "Choose Road and drag it from beside the Forum, 12 cells or more. Leave room on both sides for houses.",
       "The right button during a drag takes it back. Clear Area removes what was built by mistake."},
      "Drag a finger to lay it. Undo takes the last drag back. Clear Area removes what was built by mistake.",
      TutorialAlt::Touch},
@@ -184,6 +184,8 @@ struct TutorialCensus {
     int peace = 0, culture = 0, prosperity = 0, empire = 0, average = 0;  // the ratings (administration.hpp)
     int people_tax = 0, industry_tax = 0;  // DS:0x6C04, DS:0x6C02, percent
     int best_workshop = 0;                 // the highest production level among the workshops, 0-7
+    int armies = 0;                        // barbarian armies on the province map, and barbarians in the city
+    int rubble = 0;                        // cells of rubble and fire in the city
 };
 
 inline bool tutorial_town_tile(uint8_t tile) { return tile == 0x61 || tile == 0x79 || tile == 0x7A || tile == 0x4C; }
@@ -206,9 +208,16 @@ inline TutorialCensus tutorial_census(const model::CityState& state) {
         const int active = state.table_720[r + 8] | (state.table_720[r + 9] << 8);
         if (active != 0) c.best_workshop = std::max(c.best_workshop, state.table_720[r + 0x10] & 7);
     }
+    for (const model::Actor& a : state.objects) {
+        if (a.active() == 0) continue;
+        if (a.type() == province::kArmyType || a.type() == province::kSeaArmyType ||
+            (a.type() < province::kArmyType && a.state() == systems::actors::kInvade))
+            ++c.armies;
+    }
     int market_cells = 0, oracle_cells = 0, units = 0;
     for (const auto& row : state.city.tile) {
         for (const uint8_t t : row) {
+            if (city_rubble_tile(t)) ++c.rubble;
             if (t >= 0x36 && t <= 0x43) ++c.road_cells;
             else if (t == 0xB8) ++c.wells;
             else if (t >= 0xB9 && t <= 0xBD) ++c.fountains;
@@ -351,12 +360,12 @@ inline std::string tutorial_best_goods(const model::CityState& state) {
 // a city of 2200 with a quarter of its people idle (month::run_economy's tables), the industry tax at 6 percent
 // took a level a year from every workshop until none earned anything (economy::industrial_tax_pressure), and
 // twenty years of building closed every year at a loss, so Prosperity never moved (administration::prosperity_year).
-enum class TutorialAdvice { None, Treasury, PeopleTax, IndustryTax, Losses, Workshops };
-inline constexpr int kTutorialAdviceCount = 6;
+enum class TutorialAdvice { None, Treasury, PeopleTax, IndustryTax, Losses, Workshops, Barbarians };
+inline constexpr int kTutorialAdviceCount = 7;
 inline constexpr int kTutorialLossYears = 3;
 struct TutorialAdviceText {
     const char* title;
-    const char* text[2];
+    const char* text[3];  // nullptr for none
 };
 inline constexpr TutorialAdviceText kTutorialAdviceTexts[] = {
     {"", {nullptr, nullptr}},
@@ -373,12 +382,17 @@ inline constexpr TutorialAdviceText kTutorialAdviceTexts[] = {
     {"Idle workshops",
      {"Your Workshops produce nothing. A Workshop counts the people housed within three cells of it - give it sixteen full plots or more.",
       "Build the best goods for this province, each of them once, and keep the industry tax at 5 percent."}},
+    {"Barbarians",
+     {"Barbarians are on the march. In the city they wreck all they walk into.",
+      "Build a Barracks by a road near the houses - its patrols meet them. Go to Province and send your Cohort at the army.",
+      "After a raid, Clear Area takes the rubble away. Build again, a lost Forum first."}},
 };
 // Which advice the city calls for now, the first that applies and has not been given (`given` by TutorialAdvice).
 // `loss_years` is the count of years in a row that closed at a loss; `reserve` what the steps ahead cost.
 inline TutorialAdvice tutorial_advice_due(const TutorialCensus& c, int funds, int reserve, int loss_years,
                                           const bool given[kTutorialAdviceCount]) {
     const auto open = [&](TutorialAdvice a) { return !given[static_cast<size_t>(a)]; };
+    if (open(TutorialAdvice::Barbarians) && c.armies > 0) return TutorialAdvice::Barbarians;
     if (open(TutorialAdvice::PeopleTax) && c.people_tax > 6) return TutorialAdvice::PeopleTax;
     if (open(TutorialAdvice::IndustryTax) && c.industry_tax > 5) return TutorialAdvice::IndustryTax;
     if (open(TutorialAdvice::Treasury) && funds < reserve) return TutorialAdvice::Treasury;
@@ -408,8 +422,14 @@ inline int tutorial_reserve(int step, const TutorialCensus& c) {
     if (c.oracles < 1) need += kTutorialOracle;
     return need;
 }
-// The line above the goal: "Still to pay for - 1630 Dn". Empty when nothing is.
+// The line above the goal: "Still to pay for - 1630 Dn". Empty when nothing is. At the promotion step, what to do
+// about a city that has lost ground: rubble stays until cleared, and fewer people hold Prosperity and Culture down.
 inline std::string tutorial_reserve_line(int step, const TutorialCensus& c) {
+    if (tutorial_step(step).goal == TutorialGoal::Promotion) {
+        if (c.rubble > 0) return ui::tr("Clear the rubble and build again");
+        if (c.population < kTutorialPeople) return ui::tr("More people raise your ratings");
+        return std::string();
+    }
     const int need = tutorial_reserve(step, c);
     if (need <= 0) return std::string();
     return std::string(ui::tr("Still to pay for")) + " - " + std::to_string(need) + " Dn";
