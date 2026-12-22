@@ -141,8 +141,12 @@ int develop_building(model::CityMap& city, int x, int y, uint8_t flags, const De
         // ---- 1x1 grades ----
         case 0xC8:  // 0x296DA
             if (unrest_collapses(city, x, y, 20, ctx.collapsed)) return 0;
-            if (a < 0) s.set(0, 0x1D, 0);
-            else if (a > 0) s.set(0, 0xC9, 0);
+            if (a < 0) {
+                s.set(0, 0x1D, 0);
+                if (ctx.abandoned) ctx.abandoned->emplace_back(x, y);
+            } else if (a > 0) {
+                s.set(0, 0xC9, 0);
+            }
             return 0;
         case 0xC9:  // 0x2973E
             if (unrest_collapses(city, x, y, 30, ctx.collapsed)) return 0;

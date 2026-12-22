@@ -427,3 +427,14 @@ Your city = Deine Stadt
 
 Cross the Highway on a straight piece = Reichsstrasse nur gerade kreuzen
 Cross a road on a straight piece = Strasse nur an geraden Stuecken kreuzen
+tent folded - poor land (click) = Zelt geraeumt - armes Land (Klick)
+tents folded - poor land (click) = Zelte geraeumt - armes Land (Klick)
+house fell to unrest (click) = Haus an Unruhen verloren (Klick)
+houses fell to unrest (click) = Haeuser an Unruhen verloren (Klick)
+building fell - upkeep (click) = Gebaeude verfiel - Pflege (Klick)
+buildings fell - upkeep (click) = Gebaeude verfallen - Pflege (Klick)
+building burned (click) = Gebaeude abgebrannt (Klick)
+buildings burned (click) = Gebaeude abgebrannt (Klick)
+Ratings need more people - = Wertungen wollen mehr Einwohner -
+Prosperity needs more people - = Wohlstand will mehr Einwohner -
+Culture needs more people - = Kultur will mehr Einwohner -

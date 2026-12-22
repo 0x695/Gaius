@@ -7,6 +7,8 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 ## [Unreleased]
 
 ### Added
+- **What the month took away.** At each month's end a line says how many houses and buildings went and why -- tents folded on poor land, houses fallen to unrest, buildings fallen for want of upkeep, fires -- and a click goes to the place. The original shows a fire or a collapse one time in five and a folded tent never.
+- **A rating the city's size holds back.** Prosperity can rise only 2 for each 400 people and Culture 2 for each 200; once a year, when one of them stands at that limit below what Rome asks, a line says how many people it needs ("Prosperity needs more people - 2000").
 - Gaius says why a building or a road was refused: rubble to clear first, water or something in the way, the edge of the map, not enough money (and when Rome sends its one-time 500 Dn). The original says nothing.
 - The province map says when the Imperial Highway or a town is linked, and when barbarians cut a road, cut a town off or loot one, or a road wears away; a click on the line goes there.
 - With the Highway or a road in hand, the province map frames the junction, the towns still to link and your city, which is named. Leading the Highway onto a town says that it is a town, not your city.

@@ -147,13 +147,20 @@ void run_step_impl(model::CityMap& city, SimState& sim, model::CityState* state)
         ctx.population_units = sim.population_units;
         ctx.unrest_growth = static_cast<int8_t>(
             static_cast<uint8_t>(sim.unrest_growth_base + (sim.random.walk & 3) - 1));
+        std::vector<std::pair<int, int>> abandoned;
         if (state) ctx.collapsed = &collapsed;
+        if (sim.on_loss) ctx.abandoned = &abandoned;
         ctx.random = &sim.random;
         ctx.spread_fire = [&](int x, int y, int direction) {
+            if (sim.on_loss) sim.on_loss(SimState::Loss::Fire, x, y);
             if (state) construction::burn(*state, sim.random, x, y, direction);
             else construction::burn(city, sim.random, x, y, direction);
         };
         housing::develop_row(city, step, ctx);
+        if (sim.on_loss) {
+            for (const auto& [x, y] : abandoned) sim.on_loss(SimState::Loss::Abandoned, x, y);
+            for (const auto& [x, y] : collapsed) sim.on_loss(SimState::Loss::Unrest, x, y);
+        }
         if (state) {
             // The engine spawns each rioter inside the row; nothing in the row
             // reads the actor table, so spawning after it is the same.
@@ -191,12 +198,14 @@ void run_step_impl(model::CityMap& city, SimState& sim, model::CityState* state)
                     msg::post_limited(*state, sim.messages, msg::kRoadWearCounter,
                                       msg::at(msg::Id::RoadMaintenance, msg::Place::City, x, y));
             } else if (event == service::CityEvent::Collapse) {
+                if (sim.on_loss) sim.on_loss(SimState::Loss::Neglect, x, y);
                 if (state) construction::demolish(*state, sim.random, x, y);
                 else construction::demolish(city, sim.random, x, y);
                 if (state)
                     msg::post_limited(*state, sim.messages, msg::kCollapseCounter,
                                       msg::at(msg::Id::BuildingMaintenance, msg::Place::City, x, y));
             } else {
+                if (sim.on_loss) sim.on_loss(SimState::Loss::Fire, x, y);
                 if (state) construction::burn(*state, sim.random, x, y);
                 else construction::burn(city, sim.random, x, y);
                 if (state)

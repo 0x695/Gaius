@@ -90,6 +90,9 @@ struct DevelopmentContext {
     // Where set, each house that collapses (unrest_collapses) is appended, so
     // the caller can spawn its rioter (actors::spawn_rioter) after the row.
     std::vector<std::pair<int, int>>* collapsed = nullptr;
+    // Where set, each tent that folds on land worth less than nothing (grade 0xC8 to open ground) is appended. The
+    // engine keeps no such list and says nothing; Gaius tells the player (apps/viewer/guidance.hpp).
+    std::vector<std::pair<int, int>>* abandoned = nullptr;
     // The generator, for the burning tiles 0xA8/AB/AE/B1 (0x29624); without it
     // they stay as they are.
     month::Random* random = nullptr;

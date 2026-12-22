@@ -814,6 +814,7 @@ int main(int argc, char** argv) {
     std::string toast_text;                            // a line of feedback ("Quicksaved") shown a moment
     Uint32 toast_until = 0;
     bool toast_place = false;  // a click on it goes to the province cell (toast_x, toast_y)
+    bool toast_city = false;   // ... or, with toast_place, to the city's cell
     bool toast_news = false;   // news, which a refusal does not replace
     int toast_game_frames = 0;  // a sticky toast: the game frames it stays for, whatever the clock says
     constexpr int kStickyToastFrames = 120;  // 8 s at the original's pace
@@ -831,6 +832,7 @@ int main(int argc, char** argv) {
     const auto show_place_toast = [&](const std::string& text, int x, int y, Uint32 ms) {
         show_toast(text, ms);
         toast_place = true;
+        toast_city = false;
         toast_x = x;
         toast_y = y;
         toast_game_frames = kStickyToastFrames;
@@ -861,6 +863,29 @@ int main(int argc, char** argv) {
         std::printf("province: %s (%d,%d)\n", viewer::province_event_text(event), province_watch.x, province_watch.y);
     };
     bool unrest_warned = false;  // the taxes and the conscription breed unrest, and the player has been told
+    // What the month took away (guidance.hpp), said at its end with a click to the place; and once a year a rating the
+    // city's size holds back. The original says neither (a fire or collapse one time in five, a folded tent never).
+    viewer::LossTally losses;
+    bool cap_due = false;
+    // Said on the map once no news is showing; until then the tally goes on adding up (a page, a notice, a link made).
+    bool losses_due = false;  // a month ended: its account is to be given
+    const auto tell_losses = [&](bool on_map) {  // true once given (or nothing to say)
+        const int total = losses.total();
+        if (total == 0) return true;
+        if (!screenshot_path.empty()) {
+            losses.clear();
+            return true;
+        }
+        if ((toast_live() && toast_news) || !on_map) return false;
+        const int cause = losses.main_cause();
+        const std::string text = std::to_string(total) + " " + ui::tr(viewer::loss_text(cause, total == 1));
+        show_place_toast(text, losses.x[cause], losses.y[cause], 6000);
+        toast_city = true;
+        std::printf("losses: %d (abandoned %d, unrest %d, upkeep %d, fire %d)\n", total, losses.count[0],
+                    losses.count[1], losses.count[2], losses.count[3]);
+        losses.clear();
+        return true;
+    };
     // One frame every 66 ms ("Original" pace, measured on the GOG release: a game year in about 85 s at the top speed,
     // so a month of 106 steps in about 7 s) or every 19 ms ("Fast": a month in about 2 s); the walkers move a pixel
     // each step. The Settings screen's Game pace row chooses.
@@ -882,7 +907,9 @@ int main(int argc, char** argv) {
                         g(0x6BB2), g(0x6BB0), g(0x6BAE), g(0x6BAC), g(0x6BAA), g(0x6BB4));
             loss_years = g(0x6BB4) < 0 ? loss_years + 1 : 0;
             unrest_warned = false;  // said again each year while it lasts
+            cap_due = true;         // the ratings were just computed
         }
+        losses_due = true;
     };
     auto advance_month = [&]() {
         systems::month::run_month(state, sim);
@@ -1163,6 +1190,7 @@ int main(int argc, char** argv) {
     int shore_variant = 0;  // DS:0x079C, kept from one generated city to the next
 
     auto install_hooks = [&]() {
+        sim.on_loss = [&](systems::month::SimState::Loss loss, int x, int y) { losses.add(loss, x, y); };
         // The yearly routine offers a promotion. The player answers on the
         // promotion screen, so the hook leaves it unanswered and stops time;
         // the answer is applied from there (administration::accept_promotion,
@@ -1242,6 +1270,7 @@ int main(int argc, char** argv) {
         install_hooks();
         province_watch.reset();
         unrest_warned = false;
+        losses.clear();
         city_image_dirty = province_image_dirty = true;
         std::printf("new province: %s (%s), funds %d Dn\n", viewer::province_name(province), name,
                     model::global_word(state, systems::economy::kFunds));
@@ -1334,6 +1363,7 @@ int main(int argc, char** argv) {
         province_view_from_save = city_view_from_save = true;
         province_watch.reset();
         unrest_warned = false;
+        losses.clear();
         governor_name = ui::governor_name(state);  // 0x054CA: the loader copies it back
         autosave_countdown = settings.autosave_years;
     };
@@ -1383,8 +1413,9 @@ int main(int argc, char** argv) {
         const fs::path dir = saves_dir();
         if (write_state((dir / viewer::autosave_file_name(viewer::next_autosave(dir))).string())) {
             if (toast_live() && toast_place) return;  // the news from the province stays
-            if (screen != Screen::City && screen != Screen::Province) {
-                autosave_toast_due = true;  // not over a page's title (the promotion's, round 3)
+            // Not over a page's title (the promotion's, round 3), nor over a line being read (the year's rating advice).
+            if (toast_live() || (screen != Screen::City && screen != Screen::Province)) {
+                autosave_toast_due = true;
                 return;
             }
             show_toast(ui::tr("Autosaved (find it under Load)"), 4000);
@@ -2716,6 +2747,20 @@ int main(int argc, char** argv) {
                 return;
             }
             if (toast_live() && toast_place && (screen == Screen::City || screen == Screen::Province) &&
+                toast_box.contains(lx, ly) && toast_city) {
+                screen = Screen::City;
+                cam.x = (toast_x - 10) * city_cell_px;
+                cam.y = (toast_y - 5) * city_cell_px;
+                cam.clamp();
+                city_view_from_save = false;
+                if (toolbar.original_bar()) toolbar.set_bar_page(0);
+                tool_armed = false;
+                city_image_dirty = true;
+                toast_until = 0;
+                toast_game_frames = 0;
+                return;
+            }
+            if (toast_live() && toast_place && (screen == Screen::City || screen == Screen::Province) &&
                 toast_box.contains(lx, ly)) {
                 screen = Screen::Province;
                 pcam.x = (toast_x - 10) * render::kProvincePx;
@@ -3879,6 +3924,16 @@ int main(int argc, char** argv) {
                     unrest_warned = true;
                     show_toast(ui::tr("Unrest - lower tax or conscription"), 6000);
                     toast_game_frames = kStickyToastFrames;
+                }
+                if (losses_due && tell_losses(screen == Screen::City || screen == Screen::Province)) losses_due = false;  // a month's account, at its end
+                if (cap_due && !toast_live() && screenshot_path.empty() &&
+                    (screen == Screen::City || screen == Screen::Province)) {
+                    cap_due = false;
+                    const viewer::RatingCap cap = viewer::rating_cap(state);
+                    if (const char* words = viewer::rating_cap_text(cap)) {
+                        show_toast(std::string(ui::tr(words)) + " " + std::to_string(cap.people), 6000);
+                        toast_game_frames = kStickyToastFrames;
+                    }
                 }
             }
             // The automatic save a year's end or a promotion offer asked for (the step is over, so the city is whole).

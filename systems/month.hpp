@@ -118,6 +118,11 @@ struct SimState {
     // The yearly notice (0x2933B -> the screen 0x09AFD): kind 1 news, 2 advice; the topic, and for advice whether its
     // alternate text applies. The viewer shows the screen and stops time; nothing else depends on it.
     std::function<void(int kind, int topic, bool alternate)> on_notice;
+    // Called for each house or building the month takes away, and why: a tent folded on land worth less than nothing,
+    // a house collapsed by unrest, a building fallen for want of upkeep (step 105's roll), or one set on fire. The
+    // original keeps no such account (it shows only some of the messages); nothing in the simulation depends on it.
+    enum class Loss { Abandoned, Unrest, Neglect, Fire };
+    std::function<void(Loss loss, int x, int y)> on_loss;
     // Set when a year's settlement dismisses the governor: the third missed
     // tribute in a row (economy::Settlement::dismissed, DS:0x6D6A = 0x3C, the
     // game's end). The caller clears it.

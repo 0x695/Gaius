@@ -8618,6 +8618,65 @@ static void test_guidance() {
             gaius::ui::set_catalog(gaius::ui::Catalog{"en", "English", {}});
         }
     }
+
+    // A rating the city's size holds back: Prosperity 2 per 100 population units, Culture 2 per 50. At rank 1 each must
+    // reach 12: Prosperity needs 500 units (2000 people), Culture 250 (1000 people).
+    namespace admin = gaius::systems::administration;
+    CHECK(viewer::people_for_rating(12, 2) == 2000 && viewer::people_for_rating(12, 1) == 1000 &&
+          viewer::people_for_rating(0, 2) == 0 && viewer::people_for_rating(1, 2) == 0);
+    for (int r : {2, 11, 12, 13, 40}) {  // the people it names are exactly enough
+        const int units = viewer::people_for_rating(r, 2) / 4;
+        CHECK(admin::population_cap(100, 2, units) >= r);
+        if (units > 0) CHECK(admin::population_cap(100, 2, units - 1) < r);
+    }
+    set_global_word(*st, admin::kRank, 1);
+    set_global_word(*st, 0x6C10, 300);  // 1200 people: Prosperity can reach 8, Culture 14
+    set_global_word(*st, admin::kProsperity, 8);
+    set_global_word(*st, admin::kCulture, 9);
+    viewer::RatingCap cap = viewer::rating_cap(*st);
+    CHECK(cap.prosperity && !cap.culture && cap.people == 2000);
+    CHECK(std::string(viewer::rating_cap_text(cap)) == "Prosperity needs more people -");
+    set_global_word(*st, admin::kProsperity, 6);  // below what the size allows: something else holds it
+    cap = viewer::rating_cap(*st);
+    CHECK(!cap.prosperity && viewer::rating_cap_text(cap) == nullptr);
+    set_global_word(*st, 0x6C10, 100);  // 400 people: Culture can reach 6, Prosperity 4
+    set_global_word(*st, admin::kProsperity, 4);
+    set_global_word(*st, admin::kCulture, 6);
+    cap = viewer::rating_cap(*st);
+    CHECK(cap.prosperity && cap.culture && cap.people == 2000);
+    set_global_word(*st, 0x6C10, 600);  // 2400 people: neither is held
+    set_global_word(*st, admin::kProsperity, 14);
+    CHECK(viewer::rating_cap_text(viewer::rating_cap(*st)) == nullptr);
+
+    // What the month took away: the tally names the main cause and its last place; every line fits in every language.
+    using Loss = gaius::systems::month::SimState::Loss;
+    viewer::LossTally tally;
+    tally.add(Loss::Fire, 1, 2);
+    tally.add(Loss::Abandoned, 3, 4);
+    tally.add(Loss::Abandoned, 5, 6);
+    CHECK(tally.total() == 3 && tally.main_cause() == 0 && tally.x[0] == 5 && tally.y[0] == 6);
+    tally.clear();
+    CHECK(tally.total() == 0);
+    for (int cause = 0; cause < 4; ++cause)
+        for (bool one : {true, false})
+            for (const char* language : {"en", "de", "fr"}) {
+                if (std::string(language) != "en")
+                    gaius::ui::set_catalog(gaius::ui::parse_catalog(language, gaius::ui::embedded_language_file(std::string(language) + ".txt")));
+                CHECK(std::string("12 ") .append(gaius::ui::tr(viewer::loss_text(cause, one))).size() <= 38);
+                gaius::ui::set_catalog(gaius::ui::Catalog{"en", "English", {}});
+            }
+    // A tent on land worth less than nothing folds, and the month says so through the hook.
+    {
+        gaius::model::CityMap tents{};
+        for (auto& row : tents.tile) row.fill(0x1D);
+        tents.tile[4][7] = 0xC8;
+        tents.land_value[4][7] = 0xFF;  // -1, a signed byte
+        std::vector<std::pair<int, int>> abandoned;
+        gaius::systems::housing::DevelopmentContext ctx;
+        ctx.abandoned = &abandoned;
+        gaius::systems::housing::develop_row(tents, 4, ctx);
+        CHECK(tents.tile[4][7] == 0x1D && abandoned.size() == 1 && abandoned[0] == std::make_pair(7, 4));
+    }
 }
 
 int main() {

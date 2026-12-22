@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "model/city_state.hpp"
+#include "systems/administration.hpp"
 #include "systems/construction.hpp"
 #include "systems/economy.hpp"
 #include "systems/month.hpp"
@@ -301,6 +302,77 @@ struct ProvinceWatch {
         return false;
     }
 };
+
+// ---- What the month took away, said at its end: the original shows a fire or a collapse only one time in five and a
+// folded tent never, and players of both rounds saw their houses go without knowing why.
+struct LossTally {
+    int count[4] = {};  // by SimState::Loss
+    int x[4] = {}, y[4] = {};  // the last place of each
+    void add(systems::month::SimState::Loss loss, int cx, int cy) {
+        const int i = static_cast<int>(loss);
+        ++count[i];
+        x[i] = cx;
+        y[i] = cy;
+    }
+    int total() const { return count[0] + count[1] + count[2] + count[3]; }
+    // The cause most of them had (ties to the first in the order abandoned, unrest, neglect, fire).
+    int main_cause() const {
+        int best = 0;
+        for (int i = 1; i < 4; ++i)
+            if (count[i] > count[best]) best = i;
+        return best;
+    }
+    void clear() { *this = LossTally{}; }
+};
+// The month's line: "3 tents folded - poor land (click)". English, for ui::tr after the number (loss_text's words
+// are the translated part, the number is put in front).
+inline const char* loss_text(int cause, bool one) {
+    if (one) {
+        if (cause == 0) return "tent folded - poor land (click)";
+        if (cause == 1) return "house fell to unrest (click)";
+        if (cause == 2) return "building fell - upkeep (click)";
+        return "building burned (click)";
+    }
+    if (cause == 0) return "tents folded - poor land (click)";
+    if (cause == 1) return "houses fell to unrest (click)";
+    if (cause == 2) return "buildings fell - upkeep (click)";
+    return "buildings burned (click)";
+}
+
+// ---- Ratings the city's size holds back (administration::population_cap): Prosperity can't pass 2 for each 100
+// population units, Culture 2 for each 50. A player who built ten temples saw Culture stand still and never knew why.
+struct RatingCap {
+    bool prosperity = false, culture = false;
+    int people = 0;  // the people the next rank's minimum needs, the larger of the two
+};
+inline int people_for_rating(int rating, int per_step) {
+    // The cap is 2b for the first b with b x per_step x 50 above the units: a rating r needs (ceil(r / 2) - 1) steps.
+    const int steps = std::max(0, (rating + 1) / 2 - 1);
+    return 4 * steps * per_step * 50;
+}
+inline RatingCap rating_cap(const model::CityState& state) {
+    namespace admin = systems::administration;
+    RatingCap cap;
+    const int rank = std::clamp(model::global_word(state, admin::kRank), 0, 20);
+    const int want = admin::kPromotion[static_cast<size_t>(rank)].each;
+    const int units = model::global_word(state, 0x6C10);
+    const auto held = [&](uint16_t word, int per_step) {
+        const int most = admin::population_cap(100, per_step, units);
+        return most < want && model::global_word(state, word) >= most;
+    };
+    cap.prosperity = held(admin::kProsperity, 2);
+    cap.culture = held(admin::kCulture, 1);
+    if (cap.prosperity) cap.people = people_for_rating(want, 2);
+    if (cap.culture) cap.people = std::max(cap.people, people_for_rating(want, 1));
+    return cap;
+}
+// The line's words; the viewer puts the people after them ("Prosperity needs more people - 2000").
+inline const char* rating_cap_text(const RatingCap& cap) {
+    if (cap.prosperity && cap.culture) return "Ratings need more people -";
+    if (cap.prosperity) return "Prosperity needs more people -";
+    if (cap.culture) return "Culture needs more people -";
+    return nullptr;
+}
 
 // Whether the people's tax and the conscription together make unrest grow everywhere: a base of 0 or more
 // (month::unrest_growth_base; DS:0x6BF6). At 22 percent conscription and 5 percent tax a city of 55 houses was
