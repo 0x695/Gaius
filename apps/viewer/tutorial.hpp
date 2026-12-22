@@ -391,8 +391,8 @@ inline TutorialAdvice tutorial_advice_due(const TutorialCensus& c, int funds, in
 
 // What the steps still ahead will cost, roughly: the Imperial Highway and the two towns' roads along their cheapest
 // ways, by the ground they cross, and a quarter more (nobody finds those ways exactly; a town that cannot be priced
-// counts 180 Dn, a spur onto the Highway); otherwise 180 Dn for each of the two towns' roads (a spur onto the Highway: `playtest <game> tutorial` pays
-// 150-180), and the Oracle's 200. Shown above the goal from the step that asks for people, so the player keeps it.
+// counts them at 180 Dn each, a spur onto the Highway: `playtest <game> tutorial` pays 150-180), and the Oracle's 200.
+// Shown above the goal from the step that asks for people, so the player keeps it.
 inline constexpr int kTutorialTownRoad = 180, kTutorialOracle = 200;
 inline int tutorial_reserve(int step, const TutorialCensus& c) {
     const TutorialGoal goal = tutorial_step(step).goal;

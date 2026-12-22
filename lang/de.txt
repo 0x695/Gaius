@@ -426,7 +426,7 @@ New game = Neues Spiel
 Your city = Deine Stadt
 
 Cross the Highway on a straight piece = Reichsstrasse nur gerade kreuzen
-Cross a road on a straight piece = Strasse nur an geraden Stuecken kreuzen
+Cross a road on a straight piece = Strasse nur am geraden Stueck kreuzen
 tent folded - poor land (click) = Zelt geraeumt - armes Land (Klick)
 tents folded - poor land (click) = Zelte geraeumt - armes Land (Klick)
 house fell to unrest (click) = Haus an Unruhen verloren (Klick)
