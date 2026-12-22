@@ -45,14 +45,27 @@ inline bool run_original_intro(platform::Window& window, const OriginalIntroArt&
         }
     };
     bool closed = false;
+    const std::vector<uint8_t> black(320u * 200u * 3u, 0);
+    // the black between two pictures, while the original loads the next one
+    const auto gap = [&]() {
+        rgb = black;
+        window.present_rgb24(rgb);
+        stage(kPictureGapMs, [&](int) {}, closed);
+    };
     original_intro_detail::to_rgb(art.logo, art.logo_palette, rgb);
     stage(kLogoMs, [&](int) {}, closed);
+    if (closed) return false;
+    if (skip_all) return true;
+    gap();
     if (closed) return false;
     if (skip_all) return true;
     // the picture stays on the window between stages; present once so it shows from the first frame
     original_intro_detail::to_rgb(art.presents, art.logo_palette, rgb);
     window.present_rgb24(rgb);
     stage(kPresentsMs, [&](int) {}, closed);
+    if (closed) return false;
+    if (skip_all) return true;
+    gap();
     if (closed) return false;
     if (skip_all) return true;
     original_intro_detail::to_rgb(art.title, art.title_palette, rgb);
@@ -66,6 +79,12 @@ inline bool run_original_intro(platform::Window& window, const OriginalIntroArt&
               original_intro_detail::to_rgb(credits, art.shade, rgb);
           },
           closed);
+    if (closed) return false;
+    if (skip_all) return true;
+    // LOGO.VPX, which the original shows while it sets the start screen up
+    original_intro_detail::to_rgb(art.golden_sector, art.shade, rgb);
+    window.present_rgb24(rgb);
+    stage(kGoldenSectorMs, [&](int) {}, closed);
     return !closed;
 }
 

@@ -168,6 +168,8 @@ void run_month(model::CityMap& city, SimState& sim);
 // doesn't keep: SimState::industrial_rate_sum). DS:0x6C04 is the population
 // tax rate and DS:0x6C06 the conscription rate (systems/economy.hpp).
 void run_economy(model::CityState& state);
+// 0x28826 alone: the unrest growth base a people's tax and a conscription (DS:0x6C04, DS:0x6C06, percent) give.
+int unrest_growth_base(int people_tax, int conscription);
 
 // A month on a whole save: as above, plus at step 101 the save's population
 // words (DS:0x6C10, DS:0x6C0E) are stored and run_economy() runs, and its

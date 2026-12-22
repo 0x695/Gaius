@@ -7,6 +7,11 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 ## [Unreleased]
 
 ### Added
+- Gaius says why a building or a road was refused: rubble to clear first, water or something in the way, the edge of the map, not enough money (and when Rome sends its one-time 500 Dn). The original says nothing.
+- The province map says when the Imperial Highway or a town is linked, and when barbarians cut a road, cut a town off or loot one, or a road wears away; a click on the line goes there.
+- With the Highway or a road in hand, the province map frames the junction, the towns still to link and your city, which is named. Leading the Highway onto a town says that it is a town, not your city.
+- A warning when the people's tax and the conscription together make unrest grow in every house (for instance a 7 percent tax with the usual conscription, or 20 percent conscription), said again each year while it lasts.
+- The ending page has New game. A Caesar who continues governs on with the clock running; a dismissed governor no longer goes back to the city.
 - The new year's plaque ("3 BC") at the top right of the city, as the original shows it when a year turns.
 - Autosaves of the original game while you record a session: `scripts/record_session.py` reads its state out of DOSBox once a minute and keeps each as a save (`scripts/dosbox_memory.py`, Windows).
 - `sim_check SAVE --water MONTHS` shows which fountains of a save run and which alternate.
@@ -26,8 +31,10 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 - The playtest bot pipes water from a reservoir on the nearest lake to each fountain, and its career reaches Caesar again with its default settings.
 - The province map has the original's minimap at the top left, and its title plaque names the command under the pointer.
 - The city and the province open where the save left them.
+- The original's opening ends with the Golden Sector logo, as it does in the original, and its pictures and credits take the original's times (measured in the GOG release's DOSBox: 2.4 s a picture, about 51 s of credits).
 
 ### Changed
+- The tutorial's reserve line prices the Imperial Highway by the cheapest way across the province's ground (50, 100 or 200 Dn a cell), not by the distance alone; it had shown less than half of what a player paid. Its Housing page now says that the land is poor beyond two cells of the Forum.
 - Releases are for Windows and the browser only. The Linux, Steam Deck and Android packages are paused: no release carries them, though their code is kept and Linux still builds from source.
 - Android and the Steam Deck: a screen with 3 or more pixels to a picture pixel (a 720p phone, the Deck) gets the original's one-row control bar; the double-size bar covered half the picture.
 - Settings, the save and load page and the name dialog stop the game's clock while they are open, as the original's Options screen does.
@@ -40,6 +47,7 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 - W, A, S and D no longer scroll the map (S is the original's key for the Tribune); the arrow keys, the mouse at the edge and a middle-drag do.
 
 ### Fixed
+- Going to a message's place (or a province alert's) right after loading a save now moves the view there; the save's own scroll was put back over it the first time the map opened.
 - On the province map, the spots where armies appear are drawn as the original draws them (water or grass), not as black squares.
 - The city's minimap follows the original's rule for water and its colours, and both minimaps hide while a message or the new year's banner shows.
 - A barbarian army on the province map read walls, gates and the Imperial Highway wrongly: a road made it announce the highway, highways could never be wrecked and gates were wrecked like roads. It now follows the original.
@@ -61,7 +69,7 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 
 ## [0.9.0] - unreleased
 
-The first public beta: Gaius plays a whole career of Caesar, from the start screen to Caesar or dismissal, on Windows, Linux, the Steam Deck, Android and in a browser. It needs your own copy of the game; none is included.
+The first public beta: Gaius plays a whole career of Caesar, from the start screen to Caesar or dismissal, on Windows and in a browser (the Linux, Steam Deck and Android builds are paused). It needs your own copy of the game; none is included.
 
 ### The game
 - A new career from the start screen (funding, difficulty, the governor's name), then the city: roads, water, housing that grows and merges, services, industry, markets, temples, the Forum, walkers, fire, collapse and the barbarians' raids.
@@ -111,6 +119,5 @@ The first public beta: Gaius plays a whole career of Caesar, from the start scre
 
 ### Known limitations
 - The US release of Caesar is the one supported; the international release (a different executable) is not, and Gaius says so when it is given that folder.
-- The Tower command is not available (its button is dimmed). The original's start-screen layout, the Golden Sector logo in the opening and a few hover marks are not reproduced.
 - Not yet tried on a Steam Deck or a physical Android phone. The browser version has been tried in Chromium only.
 - The Cohort 2 hand-over (the optional external battle program) has not been tried with the real program.

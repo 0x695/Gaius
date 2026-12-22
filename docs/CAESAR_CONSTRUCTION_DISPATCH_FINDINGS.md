@@ -2360,3 +2360,24 @@ The original (the US `CSR.EXE`, GOG's DOSBox 0.74-2.1, windowed, 3000 cycles, a 
 - **The message box** of section 48 is confirmed: a real message ("There is unrest in parts of the city.") over the province matches Gaius's panel and both lines on every pixel of its 256 x 48.
 - **Hover marks.** None. A bar button under the pointer is drawn unchanged (the plaque names it); while the left button is held on it nothing changes either (the plaque reads " No action" until it is let go). On the Options screen a button under the pointer is unchanged and shows its pressed frame only while held -- the button routines of section 42 (`0x0D41D`), as Gaius has them. In scroll mode the pointer cannot reach the bar in either view (`0x065ED` keeps it above y = 160 in the province); a right click first. Gaius's gold frame round the chosen command on the original's bar is its own (the original marks the command only by the pointer).
 - **Driving DOSBox.** Without `autolock` DOSBox moves the game's pointer by the host's motion, clamped at the screen's edges, so jumps drift it: pin it by sweeping to the window's far corner and back to (0, 0), then move by the target (logical x = window x at a 640-wide window) -- but not on the two maps, where the sweep scrolls them.
+
+## 56. The opening's times, and the Golden Sector logo (2026-12-13)
+
+Section 49 read the opening's order from the sequencer at `0x27DA7` but had to guess its times: the three pictures' waits (`100F:0079(2)`) count polls of the mouse, so they depend on the CPU, and the Golden Sector logo (`LOGO.VPX` over `SHADE.256`, `334:5AD6`) has no wait of its own. Here they are measured. The GOG release's `DOSBox.exe` ran `CSR.EXE` with that release's settings (`cycles=auto`, which the window title shows as 3000; Sound Blaster 16, sound on), and `ffmpeg`'s `gdigrab` filmed its window at 30 frames a second from the moment the title read `Program: CSR`, with nothing pressed. Each frame's mean colour gives the stages; the topmost lit row of each frame gives the credits' scroll.
+
+| Stage | Time on screen |
+|---|---|
+| `IMPRLOGO.VPX` (Impressions) | 2.43 s or more (filming began 2.6 s after launch) |
+| black | 0.17 s |
+| `IMPRSEN.VPX` ("presents") | 2.43 s |
+| black | 0.17 s |
+| `TITLE3.VPX` (the Caesar picture) | 2.43 s |
+| the credits | 53.0 s, the text rising about 17.5 pixels a second |
+| `LOGO.VPX` (Golden Sector design) | 0.23 s |
+| black | 0.07 s, then the start screen |
+
+- **The credits scroll a pixel every 57 ms**, not the 28.6 ms that the loop's two retrace waits (`2EF9:02DB`) would give on a 70 Hz display. That is four retraces: at 3000 cycles a frame's drawing takes longer than one retrace, so each wait catches the next one. The scroll's 889 pixels take 51 s; the stage measured 53 s, the rest being set-up at its start.
+- **The Golden Sector logo is seen.** It stays on the screen for the 0.23 s that the start screen takes to set up, and the frame matches `LOGO.VPX` over `SHADE.256` decoded by `formats::vpx`.
+- The owner's recorded session of 2026-10-11 (`sessions/2026-10-11/video/2026-10-11 15-09-18.mkv`) agrees wherever nobody pressed a key: the Impressions picture 2.43 s, the gaps 0.17 s, the scroll 17.4 pixels a second and the Golden Sector logo. There the player clicked through "presents", the title and the credits.
+- `apps/viewer/original_intro.hpp` takes these times: `kLogoMs`, `kPresentsMs` and `kTitleMs` are 2430, `kPictureGapMs` 170, `kCreditsMsPerPixel` 4000 / 70 and `kGoldenSectorMs` 230. Gaius's opening, filmed the same way, holds its pictures for 2.43 s with gaps of 0.17-0.20 s, and shows the Golden Sector logo for 0.23 s at 61.4 s into the film (the original's 61.5 s). Its credits run about 1 s behind the original's at the start and catch up by the end. In the first seconds the original scrolls a little faster, which was not looked into.
+- These are the times of the GOG release in its own DOSBox, which is also the pace that Gaius's "Original" setting follows for the game itself (section 49). On a real PC of 1992 they would differ.

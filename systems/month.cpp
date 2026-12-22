@@ -258,6 +258,10 @@ int at(const std::array<int8_t, N>& table, int i) {
 
 }  // namespace
 
+int unrest_growth_base(int people_tax, int conscription) {
+    return at(kTable017E, people_tax) + at(kTable01B1, conscription / 10);
+}
+
 void run_economy(model::CityState& state) {
     auto g = [&](uint16_t ds) { return model::global_word(state, ds); };
     const int units = g(0x6C10);
@@ -292,7 +296,7 @@ void run_economy(model::CityState& state) {
 
     // 0x28800, 0x28826
     model::set_global_word(state, 0x6BF8, at(kTable014B, g(0x6C04)) + at(kTable0136, band));
-    model::set_global_word(state, 0x6BF6, at(kTable017E, g(0x6C04)) + at(kTable01B1, g(0x6C06) / 10));
+    model::set_global_word(state, 0x6BF6, unrest_growth_base(g(0x6C04), g(0x6C06)));
 
     // 0x28215's tail
     model::set_global_word(state, 0x6C00, g(0x6C00) + g(0x6C04));

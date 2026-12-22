@@ -42,6 +42,7 @@
 #include <vector>
 
 #include "apps/viewer/game_folder_note.hpp"
+#include "apps/viewer/guidance.hpp"
 #include "apps/viewer/screens.hpp"
 #include "model/city_state.hpp"
 #include "systems/administration.hpp"
@@ -111,7 +112,7 @@ inline constexpr TutorialStep kTutorialSteps[] = {
      "Drag a finger to lay it. Undo takes the last drag back. Clear Area removes what was built by mistake.",
      TutorialAlt::Touch},
     {TutorialGoal::Housing, "Place 12 houses", "Housing",
-     {"Choose Housing and place a dozen plots along the road, within six cells of the Forum - further out they pay no tax.",
+     {"Choose Housing and place a dozen plots along the road, close to the Forum. Beyond two cells from it the land is poor, and beyond six they pay no tax.",
       "Each plot starts as a tent. Where life is good it grows, step by step, into a villa that holds more people and pays more tax. Where it is not, the tent folds.",
       nullptr}},
     {TutorialGoal::Water, "Dig 3 wells", "Water",
@@ -138,7 +139,7 @@ inline constexpr TutorialStep kTutorialSteps[] = {
       "Mind the treasury - the province's roads are still to pay for. A line above the goal says how much to keep."}},
     {TutorialGoal::Highway, "Link the Imperial Highway", "The province",
      {"Go to Province shows the land you govern - your city, four towns and, at one edge, the junction of the Imperial Highway, marked in gold.",
-      "Choose Highway and drag it from the junction to the city (50 Dn a cell, more on rough ground). It is worth 20 to your Empire rating, and straight roads add more.",
+      "Choose Highway and drag it from the junction to the city (50 Dn a cell, 100 or 200 on rough ground). It is worth 20 to your Empire rating, and straight roads add more.",
       "Should a piece of road wear away, lay it again - a gap breaks the link."}},
     {TutorialGoal::People, "Grow to 2000 people", "A bigger city",
      {"Prosperity and Culture rise no higher than the city's size allows. Rome wants 2000 people at the least.",
@@ -177,6 +178,7 @@ struct TutorialCensus {
     bool highway_junction = false;    // the province has the Imperial Highway's entry (DS:0x6C90, DS:0x6C8E)
     bool highway_linked = false;      // as province::connect_highway finds it
     int highway_cells = 0;            // from the junction to the city along the grid (0 without a junction)
+    int highway_cost = 0;             // what the cheapest Highway still costs by its ground (highway_cost_left)
     int towns = 0, towns_linked = 0;  // as province::develop_towns counts them
     int peace = 0, culture = 0, prosperity = 0, empire = 0, average = 0;  // the ratings (administration.hpp)
     int people_tax = 0, industry_tax = 0;  // DS:0x6C04, DS:0x6C02, percent
@@ -236,6 +238,10 @@ inline TutorialCensus tutorial_census(const model::CityState& state) {
             ++c.towns;
             if (province::connected(state.empire, x, y, province::kTownRoads)) ++c.towns_linked;
         }
+    }
+    if (c.highway_junction && !c.highway_linked) {
+        c.highway_cost = highway_cost_left(state);
+        if (c.highway_cost < 0) c.highway_cost = c.highway_cells * 50 * 5 / 4;  // no way through: by the distance
     }
     return c;
 }
@@ -368,8 +374,8 @@ inline TutorialAdvice tutorial_advice_due(const TutorialCensus& c, int funds, in
     return TutorialAdvice::None;
 }
 
-// What the steps still ahead will cost, roughly: the Imperial Highway at 50 Dn a cell and a quarter more for rough
-// ground and turns, 180 Dn for each of the two towns' roads (a spur onto the Highway: `playtest <game> tutorial` pays
+// What the steps still ahead will cost, roughly: the Imperial Highway along its cheapest way, by the ground it crosses,
+// and a tenth more (nobody finds that way exactly), 180 Dn for each of the two towns' roads (a spur onto the Highway: `playtest <game> tutorial` pays
 // 150-180), and the Oracle's 200. Shown above the goal from the step that asks for people, so the player keeps it.
 inline constexpr int kTutorialTownRoad = 180, kTutorialOracle = 200;
 inline int tutorial_reserve(int step, const TutorialCensus& c) {
@@ -378,7 +384,7 @@ inline int tutorial_reserve(int step, const TutorialCensus& c) {
         goal != TutorialGoal::Oracle && goal != TutorialGoal::Town)
         return 0;
     int need = 0;
-    if (c.highway_junction && !c.highway_linked) need += c.highway_cells * 50 * 5 / 4;
+    if (c.highway_junction && !c.highway_linked) need += c.highway_cost + c.highway_cost / 10;
     need += std::max(0, std::min(c.towns, kTutorialTowns) - c.towns_linked) * kTutorialTownRoad;
     if (c.oracles < 1) need += kTutorialOracle;
     return need;
@@ -473,27 +479,10 @@ inline int tutorial_bar_button(const ui::Toolbar& bar, systems::construction::Co
 
 // The cells of the province map a step points at: the highway's junction, or every town not linked yet.
 inline std::vector<std::pair<int, int>> tutorial_province_marks(const model::CityState& state, int step) {
-    namespace province = systems::province;
-    std::vector<std::pair<int, int>> marks;
     const TutorialGoal goal = tutorial_step(step).goal;
-    if (state.empire.cells.size() < static_cast<size_t>(province::kMapW) * province::kMapW) return marks;
-    if (goal == TutorialGoal::Highway) {
-        const int x = model::global_word(state, 0x6C90), y = model::global_word(state, 0x6C8E);
-        if (x >= 0 && x < province::kMapW && y >= 0 && y < province::kMapW) marks.push_back({x, y});
-        // The city's two cells are the other end.
-        for (int cy = 0; cy < province::kMapW; ++cy)
-            for (int cx = 0; cx < province::kMapW; ++cx) {
-                const uint8_t t = state.empire.cells[static_cast<size_t>(cy) * province::kMapW + cx] & 0x7F;
-                if (t == province::kCityTile) marks.push_back({cx, cy});
-            }
-    } else if (goal == TutorialGoal::Town) {
-        for (int y = 0; y < province::kMapW; ++y)
-            for (int x = 0; x < province::kMapW; ++x)
-                if (tutorial_town_tile(state.empire.cells[static_cast<size_t>(y) * province::kMapW + x] & 0x7F) &&
-                    !province::connected(state.empire, x, y, province::kTownRoads))
-                    marks.push_back({x, y});
-    }
-    return marks;
+    if (goal == TutorialGoal::Highway) return province_marks(state, true, false, true);
+    if (goal == TutorialGoal::Town) return province_marks(state, false, true, false);
+    return {};
 }
 
 // A step's page: its title, the paragraphs wrapped to the page with a line between them, and Continue. The promotion

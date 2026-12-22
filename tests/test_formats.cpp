@@ -48,6 +48,7 @@
 #include "apps/viewer/tribune_assist.hpp"
 #include "apps/viewer/tutorial.hpp"
 #include "apps/viewer/cursor.hpp"
+#include "apps/viewer/control_channel.hpp"
 #include "apps/viewer/original_intro.hpp"
 #include "gaius_version.hpp"
 #include "apps/viewer/overlays.hpp"
@@ -4706,15 +4707,15 @@ void test_tutorial() {
     at(12, 14) = 0x61; // and one south of it
     c = viewer::tutorial_census(*st);
     CHECK(c.highway_junction && !c.highway_linked && c.towns == 2 && c.towns_linked == 0);
-    // What the steps ahead cost: twenty cells of Highway at 50 Dn and a quarter more, and two towns' roads.
-    CHECK(c.highway_cells == 20);
-    CHECK(viewer::tutorial_reserve(step_of(TutorialGoal::Settled), c) == 1250 + 2 * viewer::kTutorialTownRoad);
-    CHECK(viewer::tutorial_reserve_line(step_of(TutorialGoal::Highway), c) == "Still to pay for - 1610 Dn");
+    // What the steps ahead cost: nineteen cells of Highway at 50 Dn and a tenth more, and two towns' roads.
+    CHECK(c.highway_cells == 20 && c.highway_cost == 950);
+    CHECK(viewer::tutorial_reserve(step_of(TutorialGoal::Settled), c) == 1045 + 2 * viewer::kTutorialTownRoad);
+    CHECK(viewer::tutorial_reserve_line(step_of(TutorialGoal::Highway), c) == "Still to pay for - 1405 Dn");
     CHECK(viewer::tutorial_reserve(step_of(TutorialGoal::Promotion), c) == 0);
     {
         viewer::TutorialCensus bare = c;
         bare.oracles = 0;
-        CHECK(viewer::tutorial_reserve(step_of(TutorialGoal::People), bare) == 1610 + viewer::kTutorialOracle);
+        CHECK(viewer::tutorial_reserve(step_of(TutorialGoal::People), bare) == 1405 + viewer::kTutorialOracle);
         const gaius::ui::Page treasury = viewer::tutorial_treasury_page(430, 1810);
         CHECK(treasury.rows.size() <= static_cast<size_t>(viewer::kTutorialRows) && treasury.buttons.size() == 1);
         CHECK(treasury.rows[0].value == "430 Dn" && treasury.rows[1].value == "1810 Dn");
@@ -4838,6 +4839,7 @@ void test_tutorial() {
             widest = std::max(widest, row.label.size() + (row.value.empty() ? 0 : row.value.size() + 1));
         big.highway_junction = true;
         big.highway_cells = 80;
+        big.highway_cost = 8000;
         big.towns = 4;
         big.towns_linked = 0;
         const std::string keep = viewer::tutorial_reserve_line(viewer::kTutorialFinal - 2, big);
@@ -8187,6 +8189,47 @@ void test_viewer_ghost() {
 }
 
 // 2700:0DA7 and 0x28055: the original's opening -- three pictures and the credits' scroll.
+// --control DIR (apps/viewer/control_channel.hpp): lines appended while the game runs are read as they arrive, a
+// half-written line waits for its end, comments and blank lines are left out, and an ack is appended to ack.txt.
+void test_viewer_control_channel() {
+    std::printf("test_viewer_control_channel (the play-testing driver's channel)\n");
+    namespace vw = gaius::viewer;
+    const fs::path dir = fs::temp_directory_path() / "gaius_control_test";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    vw::ControlChannel c;
+    c.dir = dir.string();
+    CHECK(c.on() && c.idle() && !c.has_next());
+    c.poll();  // no file yet
+    CHECK(!c.has_next());
+    {
+        std::ofstream f(dir / "cmd.txt", std::ios::binary);
+        f << "click 10 20\r\n# a comment\n\nrun 212  # two months\nkey Ret";
+    }
+    c.poll();
+    CHECK(c.pending.size() == 2 && c.take() == "click 10 20" && c.take() == "run 212  ");
+    CHECK(!c.has_next());  // "key Ret" has no end yet
+    {
+        std::ofstream f(dir / "cmd.txt", std::ios::binary | std::ios::app);
+        f << "urn\nack a1\n";
+    }
+    c.poll();
+    CHECK(c.has_next() && c.take() == "key Return" && c.take() == "ack a1" && !c.has_next());
+    c.poll();  // nothing new: nothing read twice
+    CHECK(!c.has_next());
+    c.budget = 5;
+    CHECK(!c.idle());
+    c.ack("a1");
+    c.ack("a2");
+    std::ifstream acks(dir / "ack.txt");
+    std::string a, b;
+    acks >> a >> b;
+    CHECK(a == "a1" && b == "a2");
+    acks.close();
+    fs::remove_all(dir, ec);
+}
+
 void test_viewer_original_intro() {
     std::printf("test_viewer_original_intro (the credits' lines and scroll; the opening's pictures)\n");
     namespace vw = gaius::viewer;
@@ -8228,11 +8271,26 @@ void test_viewer_original_intro() {
     vw::OriginalIntroArt art;
     if (!vw::load_original_intro(dir, art)) { skip("the opening's files"); return; }
     CHECK(art.logo.width == 320 && art.presents.height == 200 && art.title.width == 320 && art.romfont.frames.size() >= 27);
-    for (int stage = 0; stage <= 5; ++stage) CHECK(vw::original_intro_frame(art, stage).size() == 320u * 200u * 3u);
+    CHECK(art.golden_sector.width == 320 && art.golden_sector.height == 200);
+    for (int stage = 0; stage <= 6; ++stage) CHECK(vw::original_intro_frame(art, stage).size() == 320u * 200u * 3u);
     // The pictures differ, and the credits are gold on black.
     CHECK(vw::original_intro_frame(art, 0) != vw::original_intro_frame(art, 1) &&
-          vw::original_intro_frame(art, 1) != vw::original_intro_frame(art, 2));
-    const auto credits = vw::original_intro_frame(art, 4);  // scroll 50: the first line is at y = 170
+          vw::original_intro_frame(art, 1) != vw::original_intro_frame(art, 2) &&
+          vw::original_intro_frame(art, 2) != vw::original_intro_frame(art, 3));
+    // The Golden Sector logo: mostly black, "design" in blue at the bottom right (as the DOSBox film shows it).
+    {
+        const auto gs = vw::original_intro_frame(art, 3);
+        int dark = 0, blue = 0;
+        for (size_t i = 0; i < gs.size(); i += 3) {
+            if (gs[i] < 16 && gs[i + 1] < 16 && gs[i + 2] < 16) ++dark;
+            const size_t p = i / 3;
+            if (p % 320 >= 150 && p / 320 >= 110 && gs[i + 2] > 120 && gs[i + 2] > gs[i] + 60) ++blue;
+        }
+        CHECK(dark > 40000 && blue > 500);
+    }
+    CHECK(vw::kLogoMs == 2430 && vw::kPictureGapMs == 170 && vw::kGoldenSectorMs == 230 &&
+          vw::kCreditsMsPerPixel > 57.0 && vw::kCreditsMsPerPixel < 57.2);
+    const auto credits = vw::original_intro_frame(art, 5);  // scroll 50: the first line is at y = 170
     int gold = 0, black = 0;
     for (size_t i = 0; i < credits.size(); i += 3) {
         if (credits[i] == 0 && credits[i + 1] == 0 && credits[i + 2] == 0) ++black;
@@ -8435,6 +8493,122 @@ void test_ui_toolbar_render() {
 
 }  // namespace
 
+// apps/viewer/guidance.hpp: the reasons a command is refused, the links and cuts on the province map, the unrest.
+static void test_guidance() {
+    namespace viewer = gaius::viewer;
+    namespace construction = gaius::systems::construction;
+    namespace province = gaius::systems::province;
+    using gaius::model::set_global_word;
+    using construction::CommandId;
+    using viewer::ProvinceEvent;
+    std::printf("[guidance]\n");
+    auto st = std::make_unique<gaius::model::CityState>(gaius::model::blank_state());
+    for (auto& row : st->city.tile) row.fill(0x1D);
+    auto& city = st->city;
+    const auto says = [](const char* got, const char* want) { return want ? got && std::string(got) == want : got == nullptr; };
+    city.tile[10][10] = 0xAA;
+    city.tile[10][20] = 0x01;
+    city.tile[10][30] = 0xC8;
+    city.tile[10][40] = 0x44;
+    CHECK(says(viewer::city_refusal(city, CommandId::Housing, 0, 10, 10), "Clear the rubble first"));
+    CHECK(says(viewer::city_refusal(city, CommandId::Housing, 0, 20, 10), "Water is in the way"));
+    CHECK(says(viewer::city_refusal(city, CommandId::Housing, 0, 30, 10), "Something is in the way"));
+    // The footprint counts, and a Forum's grows with its grade.
+    CHECK(viewer::command_footprint(CommandId::Forum, 0) == std::make_pair(2, 2) &&
+          viewer::command_footprint(CommandId::Forum, 7) == std::make_pair(4, 4));
+    CHECK(says(viewer::city_refusal(city, CommandId::Forum, 7, 7, 7), "Clear the rubble first"));
+    CHECK(says(viewer::city_refusal(city, CommandId::Forum, 0, 99, 50), "Too close to the edge of the map"));
+    CHECK(says(viewer::city_refusal(city, CommandId::Tower, 0, 50, 50), "A Tower goes on a straight wall"));
+    CHECK(says(viewer::city_refusal(city, CommandId::Plaza, 0, 50, 50), "A Plaza goes on a road"));
+    CHECK(says(viewer::city_refusal(city, CommandId::ReservoirPipe, 0, 40, 10), nullptr));  // pipe over pipe
+    CHECK(says(viewer::city_refusal(city, CommandId::ClearArea, 0, 50, 50), nullptr));
+
+    // The province: the junction in the west, the city in the east, rough ground between them.
+    st->empire.cells.fill(0x1D);
+    auto at = [&](int x, int y) -> uint8_t& { return st->empire.cells[static_cast<size_t>(y * 40 + x)]; };
+    at(0, 10) = 0x78;
+    at(10, 10) = province::kCityTile;
+    at(5, 6) = 0x61;
+    at(20, 20) = 0x01;
+    set_global_word(*st, 0x6C90, 0);
+    set_global_word(*st, 0x6C8E, 10);
+    CHECK(says(viewer::province_refusal(*st, viewer::kProvinceHighway, 5, 6), "That is a town, not your city"));
+    CHECK(says(viewer::province_refusal(*st, viewer::kProvinceRoad, 5, 6), nullptr));       // a road starts there
+    CHECK(says(viewer::province_refusal(*st, viewer::kProvinceHighway, 0, 10), nullptr));   // and the Highway here
+    CHECK(says(viewer::province_refusal(*st, viewer::kProvinceHighway, 20, 20), "Water is in the way"));
+    CHECK(says(viewer::province_refusal(*st, viewer::kProvinceFort, 10, 10), "Something is in the way"));
+    CHECK(says(viewer::province_refusal(*st, viewer::kProvinceClear, 5, 6), "That cannot be cleared"));
+    CHECK(viewer::highway_cost_left(*st) == 9 * 50);
+    for (int y = 0; y < 40; ++y) at(4, y) = 0x2D;  // a band of rough ground, 100 Dn a cell, then worse
+    CHECK(viewer::highway_cost_left(*st) == 8 * 50 + 100);
+    for (int y = 0; y < 40; ++y) at(4, y) = 0x25;
+    CHECK(viewer::highway_cost_left(*st) == 8 * 50 + 200);
+    for (int y = 0; y < 40; ++y) at(4, y) = 0x01;  // a river right across
+    CHECK(viewer::highway_cost_left(*st) == -1);
+    for (int y = 0; y < 40; ++y) at(4, y) = 0x1D;
+    CHECK(viewer::province_marks(*st, true, false, true).size() == 2 && viewer::province_marks(*st, false, true, true).size() == 2);
+
+    viewer::ProvinceWatch watch;
+    CHECK(watch.look(*st, true) == ProvinceEvent::None);  // the first look says nothing
+    construction::DragState drag;
+    for (int x = 1; x < 9; ++x) {
+        CHECK(province::place_highway(*st, drag, x, 10) == province::Built::Charged);
+        CHECK(watch.look(*st, true) == ProvinceEvent::None);
+    }
+    CHECK(viewer::highway_cost_left(*st) == 50);
+    CHECK(province::place_highway(*st, drag, 9, 10) == province::Built::Charged);
+    CHECK(watch.look(*st, true) == ProvinceEvent::HighwayLinked);
+    for (int y = 7; y <= 10; ++y) province::place_province_road(*st, drag, 5, y);
+    CHECK(watch.look(*st, true) == ProvinceEvent::TownLinked);
+    at(3, 10) |= province::kOccupied;  // someone standing on a piece is no change
+    CHECK(watch.look(*st, false) == ProvinceEvent::None);
+    // An army beside the piece that goes: it cut the Highway, there.
+    auto& army = st->objects[3];
+    army.raw[0x07] = province::kArmyType;
+    army.raw[0x06] = 1;
+    army.raw[0x02] = 8 * 16;
+    army.raw[0x04] = static_cast<uint8_t>(11 * 16);
+    CHECK(army.active() != 0 && army.type() == province::kArmyType);
+    const uint8_t piece = at(8, 10);
+    at(8, 10) = 0x1D;
+    CHECK(watch.look(*st, false) == ProvinceEvent::HighwayCut && watch.x == 8 && watch.y == 10);
+    at(8, 10) = piece;
+    CHECK(watch.look(*st, true) == ProvinceEvent::HighwayLinked);
+    army.raw[0x06] = 0;  // no army: worn away
+    at(8, 10) = 0x1D;
+    CHECK(watch.look(*st, false) == ProvinceEvent::HighwayBroken);
+    at(5, 6) = 0x79;
+    CHECK(watch.look(*st, false) == ProvinceEvent::None);
+    at(5, 6) = 0x61;  // an unlinked town shrinks by itself
+    CHECK(watch.look(*st, false) == ProvinceEvent::None);
+    at(5, 6) = 0x79;
+    watch.look(*st, false);
+    army.raw[0x06] = 1;
+    army.raw[0x02] = 5 * 16;
+    army.raw[0x04] = 5 * 16;
+    at(5, 6) = 0x61;
+    CHECK(watch.look(*st, false) == ProvinceEvent::TownLooted && watch.x == 5 && watch.y == 6);
+    watch.reset();
+    CHECK(watch.look(*st, false) == ProvinceEvent::None);
+
+    const auto risk = [&](int tax, int levy) {
+        set_global_word(*st, 0x6C04, tax);
+        set_global_word(*st, 0x6C06, levy);
+        return viewer::unrest_risk(*st);
+    };
+    CHECK(!risk(5, 10) && !risk(6, 19) && risk(5, 22) && risk(7, 10) && !risk(7, 9));
+    for (int e = 1; e <= static_cast<int>(ProvinceEvent::RoadWorn); ++e) {
+        const std::string text = viewer::province_event_text(static_cast<ProvinceEvent>(e));
+        CHECK(!text.empty());
+        for (const char* language : {"en", "de", "fr"}) {
+            if (std::string(language) != "en")
+                gaius::ui::set_catalog(gaius::ui::parse_catalog(language, gaius::ui::embedded_language_file(std::string(language) + ".txt")));
+            CHECK(std::string(gaius::ui::tr(text.c_str())).size() <= 38);
+            gaius::ui::set_catalog(gaius::ui::Catalog{"en", "English", {}});
+        }
+    }
+}
+
 int main() {
     std::printf("=== Gaius Phase 0 format tests ===\n\n");
 
@@ -8470,6 +8644,7 @@ int main() {
     test_province_view_captures();
     test_viewer_cursor();
     test_viewer_ghost();
+    test_viewer_control_channel();
     test_viewer_original_intro();
     test_settings_pace();
     test_ui_font_rendering();
@@ -8550,6 +8725,7 @@ int main() {
     test_plebs_duties();
     test_tribune_assist();
     test_tutorial();
+    test_guidance();
     test_plebs_match_saves();
     test_economy_province_costs();
     test_administration_ratings();

@@ -88,6 +88,7 @@
 #include "apps/viewer/settings_page.hpp"
 #include "apps/viewer/setup_screen.hpp"
 #include "apps/viewer/tribune_assist.hpp"
+#include "apps/viewer/guidance.hpp"
 #include "apps/viewer/tutorial.hpp"
 #include "formats/common/game_files.hpp"
 #include "formats/pal256/pal256.hpp"
@@ -477,8 +478,10 @@ int main(int argc, char** argv) {
     // --test-script FILE: input played into the running game as SDL events, for play-testing without a person
     // (viewer::read_test_script); the events go through the same SDL queue and translate_event as a player's.
     std::string test_script_path;
+    std::string control_dir;  // --control DIR: steps read from DIR/cmd.txt while the game runs (test_script.hpp)
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--test-script") == 0 && i + 1 < argc) test_script_path = argv[++i];
+        if (std::strcmp(argv[i], "--control") == 0 && i + 1 < argc) control_dir = argv[++i];
         if (std::strcmp(argv[i], "--capture-dir") == 0 && i + 1 < argc) capture_dir = argv[++i];
         if (std::strcmp(argv[i], "--capture-every") == 0 && i + 1 < argc) capture_every = std::atof(argv[++i]);
         if ((std::strcmp(argv[i], "--test-tutorial") == 0 || std::strcmp(argv[i], "--test-tutorial-goal") == 0) &&
@@ -810,10 +813,35 @@ int main(int argc, char** argv) {
     uint64_t saved_fingerprint = (save_mode && !new_career) ? viewer::save_fingerprint(save.raw) : 0;
     std::string toast_text;                            // a line of feedback ("Quicksaved") shown a moment
     Uint32 toast_until = 0;
+    bool toast_place = false;  // a click on it goes to the province cell (toast_x, toast_y)
+    int toast_x = 0, toast_y = 0;
+    ui::Rect toast_box{};      // where it was last drawn
     const auto show_toast = [&](const std::string& text, Uint32 ms = 1800) {
         toast_text = text;
         toast_until = SDL_GetTicks() + ms;
+        toast_place = false;
     };
+    // The same for something that happened on the province map: a click on the line goes there.
+    const auto show_place_toast = [&](const std::string& text, int x, int y, Uint32 ms) {
+        show_toast(text, ms);
+        toast_place = true;
+        toast_x = x;
+        toast_y = y;
+    };
+    const auto toast_live = [&]() { return !toast_text.empty() && SDL_GetTicks() < toast_until; };
+    // What the province map has seen happen: links made and cut, roads wrecked, towns looted (guidance.hpp).
+    viewer::ProvinceWatch province_watch;
+    const auto watch_province = [&](bool by_player) {
+        const viewer::ProvinceEvent event = province_watch.look(state, by_player);
+        if (event == viewer::ProvinceEvent::None || !screenshot_path.empty()) return;
+        const char* text = ui::tr(viewer::province_event_text(event));
+        if (event == viewer::ProvinceEvent::HighwayLinked || event == viewer::ProvinceEvent::TownLinked)
+            show_toast(text, 5000);
+        else
+            show_place_toast(text, province_watch.x, province_watch.y, 8000);
+        std::printf("province: %s (%d,%d)\n", viewer::province_event_text(event), province_watch.x, province_watch.y);
+    };
+    bool unrest_warned = false;  // the taxes and the conscription breed unrest, and the player has been told
     // One frame every 66 ms ("Original" pace, measured on the GOG release: a game year in about 85 s at the top speed,
     // so a month of 106 steps in about 7 s) or every 19 ms ("Fast": a month in about 2 s); the walkers move a pixel
     // each step. The Settings screen's Game pace row chooses.
@@ -834,6 +862,7 @@ int main(int argc, char** argv) {
                         "tribute %d, profit %d\n",
                         g(0x6BB2), g(0x6BB0), g(0x6BAE), g(0x6BAC), g(0x6BAA), g(0x6BB4));
             loss_years = g(0x6BB4) < 0 ? loss_years + 1 : 0;
+            unrest_warned = false;  // said again each year while it lasts
         }
     };
     auto advance_month = [&]() {
@@ -847,6 +876,7 @@ int main(int argc, char** argv) {
     auto advance_step = [&]() {
         const int month_before = sim.month;
         if (!systems::month::run_frame(state, sim)) return false;
+        watch_province(false);
         city_image_dirty = true;
         province_image_dirty = true;
         if (sim.month != month_before) report_month();
@@ -896,7 +926,18 @@ int main(int argc, char** argv) {
         std::printf("tool: %s\n", tool_label().c_str());
         return true;
     };
-    auto place_tool = [&](systems::construction::CommandId tool, int x, int y) {
+    // Why a command was refused, said on the map (the original is silent). `dragging`: a cell the held button passed,
+    // where a refusal for the ground is said only if it leaves a gap in a road, pipe or wall; money is always said.
+    const auto funds_refusal = [&](int cost) {
+        if (systems::economy::grant_emergency_funds(state)) {
+            std::printf("Rome sends 500 Dn in emergency funds\n");
+            show_toast(ui::tr("Rome sends 500 Dn in aid, this once"), 5000);
+        } else {
+            std::printf("not enough funds: %d Dn\n", cost);
+            show_toast(std::string(ui::tr("Not enough money")) + " - " + std::to_string(cost) + " Dn", 3000);
+        }
+    };
+    auto place_tool = [&](systems::construction::CommandId tool, int x, int y, bool dragging = false) {
         namespace construction = systems::construction;
         namespace economy = systems::economy;
         // The engine checks the cost before calling the handler and charges it
@@ -922,10 +963,7 @@ int main(int argc, char** argv) {
         }
         const int cost = economy::construction_cost(tool, forum_grade);
         if (!economy::can_afford(state, cost)) {
-            if (economy::grant_emergency_funds(state))
-                std::printf("Rome sends 500 Dn in emergency funds\n");
-            else
-                std::printf("not enough funds: %s costs %d Dn\n", construction::command_name(tool), cost);
+            funds_refusal(cost);
             return false;
         }
         const bool draggable = construction::placement_spec(tool).kind == construction::PlacementKind::DragAutoTiled;
@@ -972,6 +1010,8 @@ int main(int argc, char** argv) {
         if (placed) {
             economy::charge(state, cost);
             if (draggable) drag_refund += cost;
+        } else if (!dragging || (draggable && tool != construction::CommandId::Plaza && tool != construction::CommandId::Tower)) {
+            if (const char* why = viewer::city_refusal(state.city, tool, forum_grade, x, y)) show_toast(ui::tr(why), 2500);
         }
         return placed;
     };
@@ -1179,6 +1219,8 @@ int main(int argc, char** argv) {
         sim.speed = speed;
         sim.random = random;
         install_hooks();
+        province_watch.reset();
+        unrest_warned = false;
         city_image_dirty = province_image_dirty = true;
         std::printf("new province: %s (%s), funds %d Dn\n", viewer::province_name(province), name,
                     model::global_word(state, systems::economy::kFunds));
@@ -1269,6 +1311,8 @@ int main(int argc, char** argv) {
         install_hooks();
         city_image_dirty = province_image_dirty = true;
         province_view_from_save = city_view_from_save = true;
+        province_watch.reset();
+        unrest_warned = false;
         governor_name = ui::governor_name(state);  // 0x054CA: the loader copies it back
         autosave_countdown = settings.autosave_years;
     };
@@ -1311,10 +1355,12 @@ int main(int argc, char** argv) {
     };
     const auto write_autosave = [&]() {
         const fs::path dir = saves_dir();
-        if (write_state((dir / viewer::autosave_file_name(viewer::next_autosave(dir))).string()))
+        if (write_state((dir / viewer::autosave_file_name(viewer::next_autosave(dir))).string())) {
+            if (toast_live() && toast_place) return;  // the news from the province stays
             show_toast(ui::tr("Autosaved (find it under Load)"), 4000);
-        else
+        } else {
             show_toast(ui::tr("Autosave failed"));
+        }
     };
 
     auto current_page = [&]() -> ui::Page {
@@ -1641,7 +1687,11 @@ int main(int argc, char** argv) {
             }
         } else if (screen == Screen::Ending) {
             if (action == viewer::kActionQuit) quit_requested = true;
-            if (action == viewer::kActionContinue) screen = Screen::City;  // governing on, time still stopped
+            if (action == viewer::kActionNewGame) screen = Screen::Start;
+            if (action == viewer::kActionContinue && ending_caesar) {  // a Caesar governs on
+                screen = Screen::City;
+                time_running = true;
+            }
         }
         city_image_dirty = province_image_dirty = true;
     };
@@ -1706,10 +1756,7 @@ int main(int argc, char** argv) {
         const uint8_t tile = state.empire.cells[static_cast<size_t>(y) * province::kMapW + x] & 0x7F;
         const int cost = economy::kConstructionCost[static_cast<size_t>(id)] << economy::province_cost_shift(id, tile);
         if (!economy::can_afford(state, cost)) {
-            if (economy::grant_emergency_funds(state))
-                std::printf("Rome sends 500 Dn in emergency funds\n");
-            else
-                std::printf("not enough funds: %d Dn\n", cost);
+            funds_refusal(cost);
             return false;
         }
         province::Built built = province::Built::Refused;
@@ -1725,7 +1772,10 @@ int main(int argc, char** argv) {
             default: break;
         }
         if (built == province::Built::Charged) economy::charge(state, cost);
-        if (built != province::Built::Refused) province_image_dirty = true;
+        if (built != province::Built::Refused)
+            province_image_dirty = true;
+        else if (const char* why = viewer::province_refusal(state, id, x, y))
+            show_toast(ui::tr(why), 2500);
         return built != province::Built::Refused;
     };
     // A click on the province map with the selected command.
@@ -2433,7 +2483,7 @@ int main(int argc, char** argv) {
             } else {
                 drag_last_y += ddy > 0 ? 1 : -1;
             }
-            if (place_tool(tool, drag_last_x, drag_last_y)) city_image_dirty = true;
+            if (place_tool(tool, drag_last_x, drag_last_y, true)) city_image_dirty = true;
         }
         return;
         };
@@ -2622,6 +2672,19 @@ int main(int argc, char** argv) {
                                     : strip_hit(lx, ly);
                 tab >= 0) {
                 switch_to(tab);
+                return;
+            }
+            if (toast_live() && toast_place && (screen == Screen::City || screen == Screen::Province) &&
+                toast_box.contains(lx, ly)) {
+                screen = Screen::Province;
+                pcam.x = (toast_x - 10) * render::kProvincePx;
+                pcam.y = (toast_y - 5) * render::kProvincePx;
+                pcam.clamp();
+                province_view_from_save = false;  // the save's scroll is not put back over it
+                tool_armed = province_armed = false;
+                order_cohort = patrol_x = patrol_y = -1;
+                province_image_dirty = true;
+                toast_until = 0;
                 return;
             }
             if (message_visible() && message_box().contains(lx, ly)) {
@@ -2824,7 +2887,6 @@ int main(int argc, char** argv) {
             drag_last_y = cell_y;
             std::printf("place %s at (%d,%d): %s\n", systems::construction::command_name(tool), cell_x, cell_y,
                         ok ? "OK" : "rejected (terrain not buildable / off grid)");
-            if (!ok && select_is_touch) show_toast(ui::tr("It cannot be built there"));
             // A road, wall, plaza or clearing laid by touch puts the tool away, so the next finger that lands scrolls
             // instead of laying more of it.
             if (select_is_touch && spec.kind == systems::construction::PlacementKind::DragAutoTiled) tool_armed = false;
@@ -2926,8 +2988,93 @@ int main(int argc, char** argv) {
             test_script = viewer::read_test_script(test_script_path);
             std::printf("--test-script: %zu step(s)\n", test_script.size());
         }
+        viewer::ControlChannel control;
+        bool control_mouse = false, control_left = false;  // the pointer as --control last put it (window pixels)
+        int control_mx = 0, control_my = 0;
+        control.dir = control_dir;
+        // the steps that wait for the frame's end: (verb, argument)
+        std::vector<std::pair<std::string, std::string>> control_end;
+        if (control.on()) {
+            std::error_code control_error;
+            fs::create_directories(control.dir, control_error);
+            std::printf("--control: reading %s/cmd.txt\n", control.dir.c_str());
+        }
         while (running) {
             SDL_Event event;
+            // --control: the next steps, each input step a frame of its own; `run` and `wait` hold the rest back.
+            if (control.on()) {
+                control.poll();
+                if (control.wait_frames > 0) --control.wait_frames;
+                control.tick_holds();
+                while (control.idle() && control.has_next()) {
+                    const std::string line = control.take();
+                    std::istringstream ls(line);
+                    std::string verb, arg;
+                    ls >> verb;
+                    std::getline(ls, arg);
+                    if (!arg.empty() && arg.front() == ' ') arg.erase(0, 1);
+                    if (verb == "run") {
+                        control.budget = std::max(0L, std::atol(arg.c_str()));
+                        break;
+                    }
+                    if (verb == "wait") {
+                        control.wait_frames = std::max(0, std::atoi(arg.c_str()));
+                        break;
+                    }
+                    if (verb == "hold") {  // hold KEY N: an arrow key held down for N drawn frames (the map scrolls)
+                        std::istringstream hs(arg);
+                        std::string name;
+                        int frames = 0;
+                        hs >> name >> frames;
+                        const SDL_Scancode code = SDL_GetScancodeFromName(name.c_str());
+                        if (code != SDL_SCANCODE_UNKNOWN) control.hold(static_cast<int>(code), std::max(0, frames));
+                        control.wait_frames = std::max(0, frames);
+                        break;
+                    }
+                    if (verb == "click") {
+                        // A person's click lasts a few frames: down now, up two frames later (the polled buttons and
+                        // the type menus see it pressed, as they would under a hand).
+                        std::istringstream cs(arg);
+                        int cx = 0, cy = 0;
+                        cs >> cx >> cy;
+                        control.insert_next({"down " + std::to_string(cx) + " " + std::to_string(cy), "wait 2",
+                                             "up " + std::to_string(cx) + " " + std::to_string(cy)});
+                        continue;
+                    }
+                    if (verb == "shot" || verb == "state" || verb == "save" || verb == "ack") {
+                        control_end.emplace_back(verb, arg);
+                        continue;
+                    }
+                    if (verb == "load") {
+                        if (read_state(arg)) {
+                            screen = Screen::City;
+                            time_running = true;
+                        }
+                        continue;
+                    }
+                    std::istringstream one("0 " + line);
+                    const std::vector<viewer::ScriptStep> steps = viewer::parse_test_script(one);
+                    if (steps.empty()) continue;
+                    const viewer::ScriptStep& st = steps.front();
+                    if (st.kind == viewer::ScriptStep::Quit) {
+                        running = false;
+                        break;
+                    }
+                    if (st.kind == viewer::ScriptStep::Shot) continue;
+                    int wx = 0, wy = 0;
+                    window.logical_to_window(st.x, st.y, &wx, &wy);
+                    if (st.kind != viewer::ScriptStep::Key && st.kind != viewer::ScriptStep::Text) {
+                        // Told to the polled buttons below, not by moving the system's pointer: a browser does not let
+                        // a page do that, and on a desktop it would take the player's own mouse.
+                        control_mouse = true;
+                        control_mx = wx;
+                        control_my = wy;
+                    }
+                    for (const SDL_Event& e : viewer::script_events(st, wx, wy, SDL_GetWindowID(window.sdl_window())))
+                        SDL_PushEvent(const_cast<SDL_Event*>(&e));
+                    break;  // one input step a frame, as a person's clicks come
+                }
+            }
             // --test-script: this frame's steps become SDL events (pictures are taken at the frame's end).
             for (size_t k = test_script_next; k < test_script.size() && test_script[k].frame <= frame_count; ++k) {
                 if (k == test_script_next) test_script_next = k + 1;
@@ -2951,6 +3098,9 @@ int main(int argc, char** argv) {
             }
             while (SDL_PollEvent(&event)) {
                 if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) click_latched = true;
+                if (control_mouse && event.button.button == SDL_BUTTON_LEFT &&
+                    (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP))
+                    control_left = event.type == SDL_MOUSEBUTTONDOWN;
                 if (event.type == SDL_KEYDOWN) {
                     // 0x3029B: each key read moves the last one to 2EF9:0031.
                     const SDL_Keycode sym = event.key.keysym.sym;
@@ -2985,7 +3135,8 @@ int main(int argc, char** argv) {
                         back = true;
                     }
                     if (left) write_away_save();
-                    if (left && save_mode && settings.pause_unfocused && time_running && screenshot_path.empty()) {
+                    if (left && save_mode && settings.pause_unfocused && time_running && screenshot_path.empty() &&
+                        !control.on()) {
                         time_running = false;
                         focus_paused = true;
                         std::printf("time: paused (away from the game)\n");
@@ -3167,11 +3318,13 @@ int main(int argc, char** argv) {
                                     cam.x = (m.x - 10) * city_cell_px;
                                     cam.y = (m.y - 5) * city_cell_px;
                                     cam.clamp();
+                                    city_view_from_save = false;
                                 } else {
                                     screen = Screen::Province;
                                     pcam.x = (m.x - 10) * render::kProvincePx;
                                     pcam.y = (m.y - 5) * render::kProvincePx;
                                     pcam.clamp();
+                                    province_view_from_save = false;
                                     province_image_dirty = true;
                                 }
                                 if (toolbar.original_bar()) toolbar.set_bar_page(0);
@@ -3456,12 +3609,16 @@ int main(int argc, char** argv) {
                 }
                 int wx = 0, wy = 0, lx = -1, ly = -1;
                 const Uint32 mouse = SDL_GetMouseState(&wx, &wy);
+                if (control_mouse) {
+                    wx = control_mx;
+                    wy = control_my;
+                }
                 if (!window.window_to_logical(wx, wy, &lx, &ly)) lx = ly = -1;
                 pointer.x = lx;
                 pointer.y = ly;
                 // The buttons are polled once a frame, so a click (or a touch's tap) that begins and ends between two
                 // polls still gets its pressed frame: the latch holds it, and the release comes on the next frame.
-                pointer.left_held = (mouse & SDL_BUTTON_LMASK) != 0 || click_latched ||
+                pointer.left_held = (!control_mouse && (mouse & SDL_BUTTON_LMASK) != 0) || control_left || click_latched ||
                                     platform::gamepad_button_down(platform::button_for(platform::CommandType::Select));
                 click_latched = false;
                 pointer.left_released = pointer_was_held && !pointer.left_held;
@@ -3491,12 +3648,20 @@ int main(int argc, char** argv) {
                     if (keys[SDL_SCANCODE_RIGHT]) sx += 1;
                     if (keys[SDL_SCANCODE_UP]) sy -= 1;
                     if (keys[SDL_SCANCODE_DOWN]) sy += 1;
+                }
+                if (map_view && control.on() && !platform::text_entry()) {  // --control's `hold`, focused or not
+                    if (control.held(SDL_SCANCODE_LEFT)) sx -= 1;
+                    if (control.held(SDL_SCANCODE_RIGHT)) sx += 1;
+                    if (control.held(SDL_SCANCODE_UP)) sy -= 1;
+                    if (control.held(SDL_SCANCODE_DOWN)) sy += 1;
+                }
+                if (map_view && focused && !platform::text_entry()) {
                     double ex = 0, ey = 0;
                     int mx = 0, my = 0, pw_edge = 0, ph_edge = 0;
                     const Uint32 mouse = SDL_GetMouseState(&mx, &my);
                     window.physical_size(&pw_edge, &ph_edge);
                     constexpr int kEdgePx = 6;
-                    if (settings.edge_scroll && mouse == 0 && SDL_GetMouseFocus() == window.sdl_window()) {
+                    if (settings.edge_scroll && !control.on() && mouse == 0 && SDL_GetMouseFocus() == window.sdl_window()) {
                         if (mx <= kEdgePx) ex = -1;
                         else if (mx >= pw_edge - 1 - kEdgePx) ex = 1;
                         if (my <= kEdgePx) ey = -1;
@@ -3604,10 +3769,15 @@ int main(int argc, char** argv) {
             // Options screen does (on a phone an autosave and a year's turn once went by while the player was saving).
             const bool menu_open = screen == Screen::Settings || screen == Screen::Files || screen == Screen::NameEntry;
             if (menu_open) last_step_ms = SDL_GetTicks();  // no catching up when it closes
+            if (control.on() && (!time_running || menu_open)) control.budget = 0;  // the game stopped time
             if (time_running && !menu_open) {
                 const Uint32 now = SDL_GetTicks();
-                // A battle or a promotion offer stops time mid-step.
-                for (int budget = 8; budget > 0 && time_running && now - last_step_ms >= step_ms(); --budget) {
+                // A battle or a promotion offer stops time mid-step. Under --control, time runs only through `run`,
+                // 64 frames of the original a drawn frame.
+                for (int budget = control.on() ? 64 : 8;
+                     budget > 0 && time_running && (control.on() ? control.budget > 0 : now - last_step_ms >= step_ms());
+                     --budget) {
+                    if (control.on()) --control.budget;
                     const bool stepped = advance_step();
                     last_step_ms += step_ms();
                     // 0x0FFD4: the city sounds, from what the city view drew.
@@ -3636,6 +3806,17 @@ int main(int argc, char** argv) {
                     }
                 }
                 if (now - last_step_ms >= step_ms()) last_step_ms = now;  // behind: drop the backlog
+            }
+            if (save_mode && screen != Screen::Start && screen != Screen::Arrival && screen != Screen::Ending) {
+                watch_province(true);  // what the player laid or cleared since the last frame
+                // Said where the arrows are pressed, and again each year on the map. A site without people has no unrest.
+                const bool risk = viewer::unrest_risk(state) && model::global_word(state, 0x6C10) > 0;
+                if (!risk) unrest_warned = false;
+                if (risk && !unrest_warned && !(toast_live() && toast_place) && screenshot_path.empty() &&
+                    (screen == Screen::City || screen == Screen::Province || screen == Screen::Forum)) {
+                    unrest_warned = true;
+                    show_toast(ui::tr("Unrest - lower tax or conscription"), 6000);
+                }
             }
             // The automatic save a year's end or a promotion offer asked for (the step is over, so the city is whole).
             // Never on the start screen, and never from a headless capture.
@@ -4003,6 +4184,30 @@ int main(int argc, char** argv) {
             // The tutorial: a gold frame on the button to press next and on the province cells the step points at, and
             // the step's goal on a line above the bar.
             const std::string tutorial_goal = save_mode ? tutorial_goal_text() : std::string();
+            const std::string tutorial_keep = save_mode ? tutorial_reserve_text() : std::string();
+            // A road or the Highway in hand on the province map: where it can start and where it has to go, framed in
+            // gold (a player led the Highway to a town, taking it for the city).
+            if (save_mode && screen == Screen::Province && province_armed) {
+                const int id = kProvinceCommands[province_command].id;
+                if (id == viewer::kProvinceHighway || id == viewer::kProvinceRoad) {
+                    const bool highway = id == viewer::kProvinceHighway;
+                    const int cell = static_cast<int>(render::kProvincePx * pcam.zoom);
+                    for (const auto& [cx, cy] : viewer::province_marks(state, highway, !highway, true)) {
+                        const ui::Rect r{static_cast<int>((cx * render::kProvincePx - pcam.x) * pcam.zoom),
+                                         static_cast<int>((cy * render::kProvincePx - pcam.y) * pcam.zoom), cell, cell};
+                        viewer::draw_tutorial_frame(frame, kLogicalW, kLogicalH, r, (SDL_GetTicks() / 400) % 2 == 0, 2,
+                                                    static_cast<int>(pcam.visible_h));
+                        // The city by name: the native towns look much like it.
+                        const uint8_t t = state.empire.cells[static_cast<size_t>(cy) * systems::province::kMapW + cx] & 0x7F;
+                        if (t != systems::province::kCityTile || !font) continue;
+                        const char* name = ui::tr("Your city");
+                        const int tw = ui::game_text_width(name, 1, *font);
+                        const int tx = r.x + cell / 2 - tw / 2, ty = r.y >= 13 ? r.y - 12 : r.y + cell + 4;
+                        if (tx >= 0 && tx + tw <= kLogicalW && ty >= 0 && ty + 10 <= static_cast<int>(pcam.visible_h))
+                            ui::draw_game_text(frame, kLogicalW, kLogicalH, tx, ty, name, 1, *font);
+                    }
+                }
+            }
             if (!tutorial_goal.empty()) {
                 using Command = systems::construction::CommandId;
                 const bool bright = (SDL_GetTicks() / 400) % 2 == 0;
@@ -4131,7 +4336,8 @@ int main(int argc, char** argv) {
                 // at the top, where it cannot cover a page's buttons (an autosave's toast hid the promotion's Accept).
                 const ui::Rect box = naming_on_touch || !on_map
                                          ? ui::Rect{4, 2, text_w + 10, 12}
-                                         : ui::Rect{4, floor_y - 14 - (tutorial_goal.empty() ? 0 : 14), text_w + 10, 12};
+                                         : ui::Rect{4, floor_y - 14 - (tutorial_goal.empty() ? 0 : 14) - (tutorial_keep.empty() ? 0 : 13), text_w + 10, 12};
+                toast_box = box;
                 for (int y = box.y; y < box.y + box.h; ++y)
                     for (int x = box.x; x < box.x + box.w; ++x) {
                         if (x < 0 || y < 0 || x >= kLogicalW || y >= kLogicalH) continue;
@@ -4226,6 +4432,54 @@ int main(int argc, char** argv) {
             }
             last_frame_ms = SDL_GetTicks();
             if (quit_requested) running = false;
+            // --control: the steps that wait for the frame's end.
+            for (const auto& [verb, arg] : control_end) {
+                if (verb == "shot") {
+                    stbi_write_png(arg.c_str(), kLogicalW, kLogicalH, 3, frame.data(), kLogicalW * 3);
+                } else if (verb == "save") {
+                    write_state(arg);
+                } else if (verb == "ack") {
+                    control.ack(arg);
+                } else if (verb == "state") {
+                    static const char* const kScreenNames[] = {
+                        "City", "Province", "Maps", "ForumHall", "Forum", "Promotion", "Battle", "Ending", "Start",
+                        "Files", "Notice", "EmpireMap", "NameEntry", "Settings", "Choice", "News", "Tutorial", "Arrival"};
+                    const auto g = [&](uint16_t ds) { return static_cast<int>(model::global_word(state, ds)); };
+                    namespace adm = systems::administration;
+                    const auto quote = [](std::string s) {
+                        std::string o = "\"";
+                        for (char c : s) {
+                            if (c == '"' || c == '\\') o += '\\';
+                            if (static_cast<unsigned char>(c) >= 32) o += c;
+                        }
+                        return o + "\"";
+                    };
+                    std::ofstream js(arg + ".tmp", std::ios::binary);
+                    js << "{\n  \"screen\": " << quote(kScreenNames[static_cast<int>(screen)])
+                       << ",\n  \"frame\": " << frame_count << ",\n  \"time_running\": " << (time_running ? "true" : "false")
+                       << ",\n  \"run_left\": " << control.budget << ",\n  \"year\": " << sim.year
+                       << ",\n  \"month\": " << sim.month + 1 << ",\n  \"funds\": " << g(systems::economy::kFunds)
+                       << ",\n  \"population\": " << 4 * sim.population_units << ",\n  \"rank\": " << g(adm::kRank)
+                       << ",\n  \"ratings\": {\"peace\": " << g(adm::kPeace) << ", \"culture\": " << g(adm::kCulture)
+                       << ", \"prosperity\": " << g(adm::kProsperity) << ", \"empire\": " << g(adm::kEmpire)
+                       << ", \"average\": " << g(adm::kAverage) << "}"
+                       << ",\n  \"speed\": " << sim.speed
+                       << ",\n  \"message\": " << quote(sim.messages.showing() ? sim.messages.current.text : std::string())
+                       << ",\n  \"toast\": " << quote(SDL_GetTicks() < toast_until ? toast_text : std::string())
+                       << ",\n  \"tool\": " << quote(tool_armed ? systems::construction::command_name(kBuildTools[tool_index]) : "")
+                       << ",\n  \"tutorial\": " << (settings.tutorial ? settings.tutorial_step : -1)
+                       << ",\n  \"city_view\": {\"x\": " << static_cast<int>(cam.x) << ", \"y\": " << static_cast<int>(cam.y)
+                       << ", \"zoom\": " << cam.zoom << ", \"cell_px\": " << city_cell_px
+                       << ", \"visible_h\": " << static_cast<int>(cam.visible_h) << "}"
+                       << ",\n  \"province_view\": {\"x\": " << static_cast<int>(pcam.x) << ", \"y\": "
+                       << static_cast<int>(pcam.y) << ", \"zoom\": " << pcam.zoom << ", \"cell_px\": " << render::kProvincePx << "}"
+                       << "\n}\n";
+                    js.close();
+                    std::error_code rename_error;
+                    fs::rename(arg + ".tmp", arg, rename_error);
+                }
+            }
+            control_end.clear();
             while (test_script_next < test_script.size() && test_script[test_script_next].frame <= frame_count &&
                    test_script[test_script_next].kind == viewer::ScriptStep::Shot) {
                 const std::string& shot = test_script[test_script_next].text;

@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Gaius — apps/viewer/guidance.hpp
+//
+// What Gaius tells the player that the original leaves unsaid: why a command was refused, that the Imperial Highway
+// or a town is linked (or no longer is), that an army cut a road or looted a town and where, and that the taxes and
+// the conscription breed unrest. Each was missed by players of the recorded sessions (2026-12-13). Nothing here
+// changes the simulation: it reads the city and the province, and the viewer shows the words. No SDL (test_guidance).
+//
+// The texts are English here and go through ui::tr by the caller (scripts/extract_strings.py, FUNCTIONS). One line of
+// the map holds 38 characters of the game's font.
+
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <functional>
+#include <queue>
+#include <utility>
+#include <vector>
+
+#include "model/city_state.hpp"
+#include "systems/construction.hpp"
+#include "systems/economy.hpp"
+#include "systems/month.hpp"
+#include "systems/province.hpp"
+
+namespace gaius::viewer {
+
+// The province command ids the notes ask about (the executable's, as in main.cpp's kProvinceCommands).
+inline constexpr int kProvinceClear = 35, kProvinceRoad = 36, kProvinceWall = 37, kProvinceTower = 41,
+                     kProvinceHighway = 42, kProvinceFort = 29;
+
+// The footprint of a command in cells; one cell for the drag-built ones.
+inline std::pair<int, int> command_footprint(systems::construction::CommandId tool, int forum_grade) {
+    namespace construction = systems::construction;
+    if (tool == construction::CommandId::Forum) {
+        const auto& m = construction::kBuildingMetrics[static_cast<size_t>(0xE0 - 0xC8 + std::clamp(forum_grade, 0, 7))];
+        return {m.width / 16, m.height / 16};
+    }
+    const construction::PlacementSpec spec = construction::placement_spec(tool);
+    return {std::max(1, spec.width), std::max(1, spec.height)};
+}
+
+inline bool city_water_tile(uint8_t t) {
+    return t < 0x1D || (t >= 0x4A && t <= 0x5D) || (t >= 0x62 && t <= 0x71);
+}
+// Rubble and burning cells, which wreck_cells leaves.
+inline bool city_rubble_tile(uint8_t t) { return t >= 0xA7 && t <= 0xB2; }
+
+// Why a refused city command was refused, read off the cells it would have covered; nullptr when there is nothing
+// worth saying (clearing open ground, laying pipe over pipe). Asked after the refusal, when nothing has changed.
+inline const char* city_refusal(const model::CityMap& city, systems::construction::CommandId tool, int forum_grade, int x,
+                                int y) {
+    using C = systems::construction::CommandId;
+    const auto inside = [](int cx, int cy) { return cx >= 0 && cy >= 0 && cx < model::kCityW && cy < model::kCityH; };
+    if (!inside(x, y)) return nullptr;
+    const uint8_t here = city.tile[y][x];
+    if (tool == C::ClearArea) return nullptr;
+    if (tool == C::Tower) return "A Tower goes on a straight wall";
+    if (tool == C::Plaza) return "A Plaza goes on a road";
+    if (tool == C::ReservoirPipe) {
+        if (here >= 0x42 && here <= 0x49) return nullptr;
+        if (city_water_tile(here)) return "No Reservoir beside another or a pipe";
+    }
+    const auto [w, h] = command_footprint(tool, forum_grade);
+    bool water = false, rubble = false, taken = false;
+    for (int dy = 0; dy < h; ++dy) {
+        for (int dx = 0; dx < w; ++dx) {
+            if (!inside(x + dx, y + dy)) return "Too close to the edge of the map";
+            const uint8_t t = city.tile[y + dy][x + dx];
+            if (systems::construction::is_buildable_terrain(t)) continue;
+            if (city_rubble_tile(t)) rubble = true;
+            else if (city_water_tile(t)) water = true;
+            else taken = true;
+        }
+    }
+    if (rubble) return "Clear the rubble first";
+    if (taken) return "Something is in the way";
+    if (water) return "Water is in the way";
+    return "It cannot be built there";
+}
+
+// A town on the province map, smallest to largest 1-4; 0 for anything else.
+inline int town_grade(uint8_t tile) {
+    switch (tile & 0x7F) {
+        case 0x61: return 1;
+        case 0x79: return 2;
+        case 0x7A: return 3;
+        case 0x4C: return 4;
+        default: return 0;
+    }
+}
+
+// The same for a province command. A road or the Highway is dragged from the junction, a town, a fort or to the city,
+// so those cells refuse it as a matter of course and say nothing -- but for the Highway on a town, which is not where
+// it has to go (a player led it there and waited years for the rating).
+inline const char* province_refusal(const model::CityState& state, int command, int x, int y) {
+    namespace province = systems::province;
+    if (x < 0 || y < 0 || x >= province::kMapW || y >= province::kMapW) return nullptr;
+    const uint8_t t = state.empire.cells[static_cast<size_t>(y) * province::kMapW + x] & 0x7F;
+    const bool junction = model::global_word(state, 0x6C90) == x && model::global_word(state, 0x6C8E) == y;
+    const bool city = t == province::kCityTile || t == 0x4B;
+    const bool town = town_grade(t) != 0;
+    if (command == kProvinceClear) {
+        if (junction || city || town) return "That cannot be cleared";
+        return nullptr;
+    }
+    if (command == kProvinceTower) return "A Tower goes on a wall";
+    const bool way = command == kProvinceRoad || command == kProvinceHighway;
+    if (way && (junction || city || t == 0x4D)) return nullptr;
+    if (way && town) {
+        if (command == kProvinceHighway) return "That is a town, not your city";
+        return nullptr;
+    }
+    if (t < 0x1D || (t >= 0x51 && t <= 0x58)) return "Water is in the way";
+    if (town || city || junction || t >= 0x36) return "Something is in the way";
+    return "It cannot be built there";
+}
+
+// What the cheapest Imperial Highway from its junction to the city still costs, by the ground it crosses (50 Dn a
+// cell, 100 and 200 on rough ground: economy::province_cost_shift); pieces already laid are free. -1 when there is
+// no junction or no way through.
+inline int highway_cost_left(const model::CityState& state) {
+    namespace province = systems::province;
+    namespace economy = systems::economy;
+    constexpr int W = province::kMapW;
+    const auto& cells = state.empire.cells;
+    const int hx = model::global_word(state, 0x6C90), hy = model::global_word(state, 0x6C8E);
+    if (cells.size() < static_cast<size_t>(W) * W || hx < 0 || hy < 0 || hx >= W || hy >= W) return -1;
+    const auto enter = [&](int cell) {  // the cost of a cell, -1 where the Highway cannot go
+        const uint8_t t = cells[static_cast<size_t>(cell)] & 0x7F;
+        if (t == province::kCityTile || t == 0x4B) return 0;
+        if ((t >= 0x6D && t <= 0x78) || t == 0x7B || t == 0x7C) return 0;
+        const bool open = (t >= 0x1D && t <= 0x35) || (t >= 0x59 && t <= 0x60);
+        if (!open && !(t >= 0x36 && t <= 0x37) && !(t >= 0x42 && t <= 0x45)) return -1;
+        return economy::kConstructionCost[kProvinceHighway] << economy::province_cost_shift(kProvinceHighway, t);
+    };
+    using Node = std::pair<int, int>;  // cost, cell
+    std::priority_queue<Node, std::vector<Node>, std::greater<Node>> open;
+    std::vector<int> best(static_cast<size_t>(W) * W, 1 << 30);
+    const int start = hy * W + hx;
+    best[static_cast<size_t>(start)] = 0;
+    open.push({0, start});
+    while (!open.empty()) {
+        const auto [cost, cell] = open.top();
+        open.pop();
+        if (cost > best[static_cast<size_t>(cell)]) continue;
+        const uint8_t t = cells[static_cast<size_t>(cell)] & 0x7F;
+        if (t == province::kCityTile || t == 0x4B) return cost;
+        const int x = cell % W, y = cell / W;
+        for (const auto& [dx, dy] : {Node{0, -1}, Node{1, 0}, Node{0, 1}, Node{-1, 0}}) {
+            if (x + dx < 0 || y + dy < 0 || x + dx >= W || y + dy >= W) continue;
+            const int next = (y + dy) * W + x + dx, step = enter(next);
+            if (step < 0 || cost + step >= best[static_cast<size_t>(next)]) continue;
+            best[static_cast<size_t>(next)] = cost + step;
+            open.push({cost + step, next});
+        }
+    }
+    return -1;
+}
+
+// The cells to frame on the province map while a road or the Highway is in hand: the Highway's junction, the city, and
+// for a road every town not linked yet.
+inline std::vector<std::pair<int, int>> province_marks(const model::CityState& state, bool highway, bool towns, bool city) {
+    namespace province = systems::province;
+    std::vector<std::pair<int, int>> marks;
+    if (state.empire.cells.size() < static_cast<size_t>(province::kMapW) * province::kMapW) return marks;
+    if (highway) {
+        const int x = model::global_word(state, 0x6C90), y = model::global_word(state, 0x6C8E);
+        if (x >= 0 && x < province::kMapW && y >= 0 && y < province::kMapW) marks.push_back({x, y});
+    }
+    for (int y = 0; y < province::kMapW; ++y)
+        for (int x = 0; x < province::kMapW; ++x) {
+            const uint8_t t = state.empire.cells[static_cast<size_t>(y) * province::kMapW + x] & 0x7F;
+            if ((city && t == province::kCityTile) ||
+                (towns && town_grade(t) != 0 && !province::connected(state.empire, x, y, province::kTownRoads)))
+                marks.push_back({x, y});
+        }
+    return marks;
+}
+
+// ---- What happened on the province map since the last look.
+enum class ProvinceEvent {
+    None,
+    HighwayLinked,  // the Highway reaches the city
+    TownLinked,     // one more town is linked
+    HighwayCut,     // an army broke the Highway's link
+    TownCut,        // an army broke a town's link
+    RoadCut,        // an army wrecked a piece of road that linked nothing
+    TownLooted,     // an army pillaged a town
+    HighwayBroken,  // the link is gone without an army (wear, or the player's own clearing)
+    TownBroken,
+    RoadWorn,
+};
+inline const char* province_event_text(ProvinceEvent e) {
+    switch (e) {
+        case ProvinceEvent::HighwayLinked: return "The Imperial Highway is linked";
+        case ProvinceEvent::TownLinked: return "A town is linked to your city";
+        case ProvinceEvent::HighwayCut: return "Barbarians cut the Highway (click)";
+        case ProvinceEvent::TownCut: return "Barbarians cut a town off (click)";
+        case ProvinceEvent::RoadCut: return "Barbarians cut a road (click)";
+        case ProvinceEvent::TownLooted: return "Barbarians loot a town (click)";
+        case ProvinceEvent::HighwayBroken: return "The Highway is broken (click)";
+        case ProvinceEvent::TownBroken: return "A town's road is broken (click)";
+        case ProvinceEvent::RoadWorn: return "A province road wore away (click)";
+        case ProvinceEvent::None: break;
+    }
+    return "";
+}
+
+struct ProvinceWatch {
+    std::vector<uint8_t> cells;  // the map at the last look, without the occupancy bit; empty: not looked yet
+    bool highway = false;
+    int towns = 0;
+    int x = 0, y = 0;  // where the last event happened
+
+    void reset() { cells.clear(); }  // another city or province: the next look only takes it down
+
+    // Called after every simulation step and once a drawn frame (`by_player`: what changed there, the player did).
+    // Only a changed map costs more than a comparison.
+    ProvinceEvent look(const model::CityState& state, bool by_player) {
+        namespace province = systems::province;
+        constexpr int W = province::kMapW;
+        const auto& now = state.empire.cells;
+        if (now.size() < static_cast<size_t>(W) * W) return ProvinceEvent::None;
+        const bool first = cells.size() != now.size();
+        if (first) cells.assign(now.size(), 0);
+        bool changed = first, wrecked = false, army_wrecked = false, looted = false;
+        for (size_t i = 0; i < now.size(); ++i) {
+            const uint8_t was = cells[i], is = now[i] & 0x7F;
+            if (was == is) continue;
+            cells[i] = is;
+            changed = true;
+            if (first) continue;
+            const int cx = static_cast<int>(i) % W, cy = static_cast<int>(i) / W;
+            const bool way = (was >= 0x36 && was <= 0x41) || was == 0x44 || was == 0x45 || (was >= 0x6D && was <= 0x77) ||
+                             was == 0x7B || was == 0x7C;
+            if (way && is == 0x1D) {
+                wrecked = true;
+                if (!by_player && army_near(state, cx, cy)) army_wrecked = true;
+                x = cx, y = cy;
+            } else if (!by_player && !wrecked && town_grade(was) > town_grade(is) && town_grade(is) != 0 &&
+                       army_near(state, cx, cy)) {
+                looted = true;  // develop_towns shrinks an unlinked town too: only beside an army is it a pillage
+                x = cx, y = cy;
+            }
+        }
+        if (!changed) return ProvinceEvent::None;
+        const bool had_highway = highway;
+        const int had_towns = towns;
+        const int hx = model::global_word(state, 0x6C90), hy = model::global_word(state, 0x6C8E);
+        highway = hx >= 0 && hx < W && hy >= 0 && hy < W && province::connected(state.empire, hx, hy, province::kHighwayRoads);
+        towns = 0;
+        for (int cy = 0; cy < W; ++cy)
+            for (int cx = 0; cx < W; ++cx)
+                if (town_grade(cells[static_cast<size_t>(cy) * W + cx]) != 0 &&
+                    province::connected(state.empire, cx, cy, province::kTownRoads))
+                    ++towns;
+        if (first) return ProvinceEvent::None;
+        if (had_highway && !highway) return army_wrecked ? ProvinceEvent::HighwayCut : ProvinceEvent::HighwayBroken;
+        if (towns < had_towns) return army_wrecked ? ProvinceEvent::TownCut : ProvinceEvent::TownBroken;
+        if (highway && !had_highway) return ProvinceEvent::HighwayLinked;
+        if (towns > had_towns) return ProvinceEvent::TownLinked;
+        if (wrecked && army_wrecked) return ProvinceEvent::RoadCut;
+        if (looted) return ProvinceEvent::TownLooted;
+        if (wrecked && !by_player) return ProvinceEvent::RoadWorn;
+        return ProvinceEvent::None;
+    }
+
+    static bool army_near(const model::CityState& state, int cx, int cy) {
+        for (const model::Actor& a : state.objects) {
+            if (a.active() == 0 || a.type() < systems::province::kArmyType || a.type() > systems::province::kSeaArmyType)
+                continue;
+            if (std::abs((a.screen_x() >> 4) - cx) <= 1 && std::abs((a.screen_y() >> 4) - cy) <= 1) return true;
+        }
+        return false;
+    }
+};
+
+// Whether the people's tax and the conscription together make unrest grow everywhere: a base of 0 or more
+// (month::unrest_growth_base; DS:0x6BF6). At 22 percent conscription and 5 percent tax a city of 55 houses was
+// empty in six years; at 19 percent it stood.
+inline bool unrest_risk(const model::CityState& state) {
+    return systems::month::unrest_growth_base(model::global_word(state, 0x6C04), model::global_word(state, 0x6C06)) >= 0;
+}
+
+}  // namespace gaius::viewer

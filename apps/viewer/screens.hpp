@@ -94,7 +94,7 @@ inline constexpr int kActionPrevCohort = 400, kActionNextCohort = 401, kActionMo
                      kActionClose = 404;
 inline constexpr int kActionAccept = 500, kActionWait9 = 501, kActionWait24 = 502;
 inline constexpr int kActionTactic = 600;    // + battle::Tactic
-inline constexpr int kActionRetreat = 610, kActionContinue = 611, kActionQuit = 612;
+inline constexpr int kActionRetreat = 610, kActionContinue = 611, kActionQuit = 612, kActionNewGame = 613;
 inline constexpr int kActionOpenSave = 405, kActionOpenLoad = 406;
 inline constexpr int kActionSpeedDown = 407, kActionSpeedUp = 408;
 inline constexpr int kActionEmpireMap = 409;
@@ -466,7 +466,9 @@ inline ui::Page ending_page(const model::CityState& s, bool caesar) {
         page.rows.push_back({ui::tr("went unpaid."), ""});
         page.rows.push_back({ui::tr("Rome has ordered your arrest."), ""});
     }
-    page.buttons.push_back({ui::tr("Continue"), kActionContinue});
+    // A Caesar may govern on; a dismissed governor has no city left to go back to.
+    if (caesar) page.buttons.push_back({ui::tr("Continue"), kActionContinue});
+    page.buttons.push_back({ui::tr("New game"), kActionNewGame});
     page.buttons.push_back({ui::tr("Quit"), kActionQuit});
     return page;
 }

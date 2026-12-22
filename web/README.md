@@ -51,7 +51,7 @@ Both are read from the page's address and are for hosting and for tests:
 
 ## Limits
 
-- Chrome, Edge, Firefox and recent Safari are the targets; only Chromium has been used so far. Compressed zips need `DecompressionStream`; the folder picker (`webkitdirectory`) is missing on phones, which is why zips are accepted.
+- Chrome, Edge, Firefox and recent Safari are the targets. Chromium has been used throughout; Firefox 162 on Windows was checked on 2026-12-13 through its own remote protocol (WebDriver BiDi): import of a zip, Play, the opening with sound reaching the output (a real waveform, not silence), the start screen, a new city, F5 kept in the game rather than reloading the tab, the quicksave in IndexedDB after the browser was closed and reopened, and loading it back. Safari and a real phone are still untried. Compressed zips need `DecompressionStream`; the folder picker (`webkitdirectory`) is missing on phones, which is why zips are accepted.
 - Chromium logs a one-time notice that SDL 2's Web Audio backend uses the deprecated `ScriptProcessorNode`. It is SDL's, not the game's, and it still works.
 - Browsers may clear a site's storage when disk space is short or on request, and Safari does after about a week without a visit. The page asks for persistent storage (`navigator.storage.persist()`, when you press Play: Chrome grants it to sites it sees used, Firefox asks you), shows a note on the start card when the browser has not granted it, and reminds you to download a backup from the *Saves* menu.
 - The game stops its clock when the tab loses the focus (Settings > Game > Pause when away) and, if the city changed, writes `AWAY.SAV`. A browser throttles a hidden tab's timers, so the write can come a second or two after you switch away.

@@ -28,6 +28,7 @@ TABLES = {
 }
 # Functions whose returned literals go through tr() by their callers.
 FUNCTIONS = {
+    "apps/viewer/guidance.hpp": ["city_refusal", "province_refusal", "province_event_text"],
     "apps/viewer/settings_page.hpp": ["window_mode_name", "binding_label"],
 }
 

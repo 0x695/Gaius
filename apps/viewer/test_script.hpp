@@ -27,6 +27,8 @@
 #include <string>
 #include <vector>
 
+#include "apps/viewer/control_channel.hpp"
+
 namespace gaius::viewer {
 
 struct ScriptStep {
