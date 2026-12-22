@@ -419,8 +419,11 @@ Barbarians loot a town (click) = Les barbares pillent un bourg (clic)
 The Highway is broken (click) = La voie imperiale est rompue (clic)
 A town's road is broken (click) = La route d'un bourg est rompue (clic)
 A province road wore away (click) = Une route s'est usee (clic)
-Rome sends 500 Dn in aid, this once = Rome t'aide une fois - 500 Dn
+Rome sends 500 Dn in aid - build again = Rome envoie 500 Dn - rebatis
 Not enough money = Pas assez d'argent
 Unrest - lower tax or conscription = Troubles - baisse impot ou levee
 New game = Nouvelle partie
 Your city = Ta ville
+
+Cross the Highway on a straight piece = Croise la voie sur un bout droit
+Cross a road on a straight piece = Croise une route sur un bout droit

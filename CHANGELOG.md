@@ -34,7 +34,7 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 - The original's opening ends with the Golden Sector logo, as it does in the original, and its pictures and credits take the original's times (measured in the GOG release's DOSBox: 2.4 s a picture, about 51 s of credits).
 
 ### Changed
-- The tutorial's reserve line prices the Imperial Highway by the cheapest way across the province's ground (50, 100 or 200 Dn a cell), not by the distance alone; it had shown less than half of what a player paid. Its Housing page now says that the land is poor beyond two cells of the Forum.
+- The tutorial's reserve line prices the Imperial Highway and the towns' roads by their cheapest ways across the province's ground (a cell costs double or four times on rough ground), with a quarter more; it had shown about half of what players paid. Its Housing page now says that the land is poor beyond two cells of the Forum.
 - Releases are for Windows and the browser only. The Linux, Steam Deck and Android packages are paused: no release carries them, though their code is kept and Linux still builds from source.
 - Android and the Steam Deck: a screen with 3 or more pixels to a picture pixel (a 720p phone, the Deck) gets the original's one-row control bar; the double-size bar covered half the picture.
 - Settings, the save and load page and the name dialog stop the game's clock while they are open, as the original's Options screen does.
@@ -47,6 +47,10 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 - W, A, S and D no longer scroll the map (S is the original's key for the Tribune); the arrow keys, the mouse at the edge and a middle-drag do.
 
 ### Fixed
+- A click on the city's or the province's minimap takes the view there; with a building or a road in hand it built under the minimap.
+- Saves written by Gaius keep where the city and province views were, so a quickload or a loaded slot no longer opens at the map's top-left corner.
+- The province's news lines and the unrest warning stay until the game has run on for a while, so they are not gone while the clock is stopped or while you read; a refusal no longer replaces news, and the unrest warning and the autosave line no longer cover a page's title.
+- Painting houses over existing plots, or dragging a road over your own pieces, no longer reports a refusal; a road at a corner of the Imperial Highway says to cross it on a straight piece. "Your city" stays labelled at the screen's edge.
 - Going to a message's place (or a province alert's) right after loading a save now moves the view there; the save's own scroll was put back over it the first time the map opened.
 - On the province map, the spots where armies appear are drawn as the original draws them (water or grass), not as black squares.
 - The city's minimap follows the original's rule for water and its colours, and both minimaps hide while a message or the new year's banner shows.

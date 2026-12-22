@@ -4707,15 +4707,16 @@ void test_tutorial() {
     at(12, 14) = 0x61; // and one south of it
     c = viewer::tutorial_census(*st);
     CHECK(c.highway_junction && !c.highway_linked && c.towns == 2 && c.towns_linked == 0);
-    // What the steps ahead cost: nineteen cells of Highway at 50 Dn and a tenth more, and two towns' roads.
-    CHECK(c.highway_cells == 20 && c.highway_cost == 950);
-    CHECK(viewer::tutorial_reserve(step_of(TutorialGoal::Settled), c) == 1045 + 2 * viewer::kTutorialTownRoad);
-    CHECK(viewer::tutorial_reserve_line(step_of(TutorialGoal::Highway), c) == "Still to pay for - 1405 Dn");
+    // What the steps ahead cost: nineteen cells of Highway at 50 Dn, and the two towns' roads at 30 -- eight cells from
+    // the first to the junction, eleven from the second to the city -- and a quarter more.
+    CHECK(c.highway_cells == 20 && c.highway_cost == 950 && c.town_costs == 240 + 330);
+    CHECK(viewer::tutorial_reserve(step_of(TutorialGoal::Settled), c) == 1520 + 380);
+    CHECK(viewer::tutorial_reserve_line(step_of(TutorialGoal::Highway), c) == "Still to pay for - 1900 Dn");
     CHECK(viewer::tutorial_reserve(step_of(TutorialGoal::Promotion), c) == 0);
     {
         viewer::TutorialCensus bare = c;
         bare.oracles = 0;
-        CHECK(viewer::tutorial_reserve(step_of(TutorialGoal::People), bare) == 1405 + viewer::kTutorialOracle);
+        CHECK(viewer::tutorial_reserve(step_of(TutorialGoal::People), bare) == 1900 + viewer::kTutorialOracle);
         const gaius::ui::Page treasury = viewer::tutorial_treasury_page(430, 1810);
         CHECK(treasury.rows.size() <= static_cast<size_t>(viewer::kTutorialRows) && treasury.buttons.size() == 1);
         CHECK(treasury.rows[0].value == "430 Dn" && treasury.rows[1].value == "1810 Dn");
@@ -8508,11 +8509,14 @@ static void test_guidance() {
     const auto says = [](const char* got, const char* want) { return want ? got && std::string(got) == want : got == nullptr; };
     city.tile[10][10] = 0xAA;
     city.tile[10][20] = 0x01;
-    city.tile[10][30] = 0xC8;
+    city.tile[10][30] = 0xF4;
+    city.tile[10][32] = 0xC8;
     city.tile[10][40] = 0x44;
     CHECK(says(viewer::city_refusal(city, CommandId::Housing, 0, 10, 10), "Clear the rubble first"));
     CHECK(says(viewer::city_refusal(city, CommandId::Housing, 0, 20, 10), "Water is in the way"));
     CHECK(says(viewer::city_refusal(city, CommandId::Housing, 0, 30, 10), "Something is in the way"));
+    CHECK(says(viewer::city_refusal(city, CommandId::Housing, 0, 32, 10), nullptr));  // painting over the plots
+    CHECK(says(viewer::city_refusal(city, CommandId::Well, 0, 32, 10), "Something is in the way"));
     // The footprint counts, and a Forum's grows with its grade.
     CHECK(viewer::command_footprint(CommandId::Forum, 0) == std::make_pair(2, 2) &&
           viewer::command_footprint(CommandId::Forum, 7) == std::make_pair(4, 4));
@@ -8538,6 +8542,13 @@ static void test_guidance() {
     CHECK(says(viewer::province_refusal(*st, viewer::kProvinceHighway, 20, 20), "Water is in the way"));
     CHECK(says(viewer::province_refusal(*st, viewer::kProvinceFort, 10, 10), "Something is in the way"));
     CHECK(says(viewer::province_refusal(*st, viewer::kProvinceClear, 5, 6), "That cannot be cleared"));
+    at(30, 30) = 0x6F;  // a corner of the Highway, and a road's
+    at(31, 30) = 0x6D;
+    at(32, 30) = 0x38;
+    CHECK(says(viewer::province_refusal(*st, viewer::kProvinceRoad, 30, 30), "Cross the Highway on a straight piece"));
+    CHECK(says(viewer::province_refusal(*st, viewer::kProvinceHighway, 32, 30), "Cross a road on a straight piece"));
+    CHECK(says(viewer::province_refusal(*st, viewer::kProvinceHighway, 31, 30), nullptr));  // its own piece
+    at(30, 30) = at(31, 30) = at(32, 30) = 0x1D;
     CHECK(viewer::highway_cost_left(*st) == 9 * 50);
     for (int y = 0; y < 40; ++y) at(4, y) = 0x2D;  // a band of rough ground, 100 Dn a cell, then worse
     CHECK(viewer::highway_cost_left(*st) == 8 * 50 + 100);

@@ -179,6 +179,7 @@ struct TutorialCensus {
     bool highway_linked = false;      // as province::connect_highway finds it
     int highway_cells = 0;            // from the junction to the city along the grid (0 without a junction)
     int highway_cost = 0;             // what the cheapest Highway still costs by its ground (highway_cost_left)
+    int town_costs = -1;              // the two cheapest unlinked towns' roads by their ground (-1: not counted)
     int towns = 0, towns_linked = 0;  // as province::develop_towns counts them
     int peace = 0, culture = 0, prosperity = 0, empire = 0, average = 0;  // the ratings (administration.hpp)
     int people_tax = 0, industry_tax = 0;  // DS:0x6C04, DS:0x6C02, percent
@@ -237,6 +238,20 @@ inline TutorialCensus tutorial_census(const model::CityState& state) {
             if (!tutorial_town_tile(cell)) continue;
             ++c.towns;
             if (province::connected(state.empire, x, y, province::kTownRoads)) ++c.towns_linked;
+        }
+    }
+    {
+        std::vector<int> costs;
+        for (int y = 0; y < province::kMapW; ++y)
+            for (int x = 0; x < province::kMapW; ++x)
+                if (tutorial_town_tile(state.empire.cells[static_cast<size_t>(y) * province::kMapW + x] & 0x7F) &&
+                    !province::connected(state.empire, x, y, province::kTownRoads))
+                    if (const int cost = town_road_cost(state, x, y); cost > 0) costs.push_back(cost);
+        std::sort(costs.begin(), costs.end());
+        const int want = std::max(0, std::min(c.towns, kTutorialTowns) - c.towns_linked);
+        if (static_cast<int>(costs.size()) >= want) {
+            c.town_costs = 0;
+            for (int i = 0; i < want; ++i) c.town_costs += costs[static_cast<size_t>(i)];
         }
     }
     if (c.highway_junction && !c.highway_linked) {
@@ -374,8 +389,9 @@ inline TutorialAdvice tutorial_advice_due(const TutorialCensus& c, int funds, in
     return TutorialAdvice::None;
 }
 
-// What the steps still ahead will cost, roughly: the Imperial Highway along its cheapest way, by the ground it crosses,
-// and a tenth more (nobody finds that way exactly), 180 Dn for each of the two towns' roads (a spur onto the Highway: `playtest <game> tutorial` pays
+// What the steps still ahead will cost, roughly: the Imperial Highway and the two towns' roads along their cheapest
+// ways, by the ground they cross, and a quarter more (nobody finds those ways exactly; a town that cannot be priced
+// counts 180 Dn, a spur onto the Highway); otherwise 180 Dn for each of the two towns' roads (a spur onto the Highway: `playtest <game> tutorial` pays
 // 150-180), and the Oracle's 200. Shown above the goal from the step that asks for people, so the player keeps it.
 inline constexpr int kTutorialTownRoad = 180, kTutorialOracle = 200;
 inline int tutorial_reserve(int step, const TutorialCensus& c) {
@@ -384,8 +400,11 @@ inline int tutorial_reserve(int step, const TutorialCensus& c) {
         goal != TutorialGoal::Oracle && goal != TutorialGoal::Town)
         return 0;
     int need = 0;
-    if (c.highway_junction && !c.highway_linked) need += c.highway_cost + c.highway_cost / 10;
-    need += std::max(0, std::min(c.towns, kTutorialTowns) - c.towns_linked) * kTutorialTownRoad;
+    // The cheapest ways and a quarter more: nobody lays them exactly (round 3 paid 2650 for a cheapest 1650).
+    int ways = c.highway_junction && !c.highway_linked ? c.highway_cost : 0;
+    ways += c.town_costs >= 0 ? c.town_costs
+                              : std::max(0, std::min(c.towns, kTutorialTowns) - c.towns_linked) * kTutorialTownRoad;
+    need += ways + ways / 4;
     if (c.oracles < 1) need += kTutorialOracle;
     return need;
 }

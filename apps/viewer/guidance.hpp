@@ -63,6 +63,8 @@ inline const char* city_refusal(const model::CityMap& city, systems::constructio
         if (here >= 0x42 && here <= 0x49) return nullptr;
         if (city_water_tile(here)) return "No Reservoir beside another or a pipe";
     }
+    // Housing painted over the plots already there says nothing.
+    if (tool == C::Housing && here >= 0xC8 && here <= 0xD7) return nullptr;
     const auto [w, h] = command_footprint(tool, forum_grade);
     bool water = false, rubble = false, taken = false;
     for (int dy = 0; dy < h; ++dy) {
@@ -109,6 +111,12 @@ inline const char* province_refusal(const model::CityState& state, int command, 
     if (command == kProvinceTower) return "A Tower goes on a wall";
     const bool way = command == kProvinceRoad || command == kProvinceHighway;
     if (way && (junction || city || t == 0x4D)) return nullptr;
+    // A road crosses the Highway, and the Highway a road, only on a straight piece (place_province_road, place_highway);
+    // a road beside it or at its corner does not join it either, which players of round 3 did not know.
+    if (command == kProvinceRoad && t >= 0x6F && t <= 0x78) return "Cross the Highway on a straight piece";
+    if (command == kProvinceHighway && t >= 0x38 && t <= 0x41) return "Cross a road on a straight piece";
+    // Over the player's own pieces a drag says nothing: they are where they should be.
+    if ((t >= 0x36 && t <= 0x49) || (t >= 0x62 && t <= 0x7C)) return nullptr;
     if (way && town) {
         if (command == kProvinceHighway) return "That is a town, not your city";
         return nullptr;
@@ -118,36 +126,34 @@ inline const char* province_refusal(const model::CityState& state, int command, 
     return "It cannot be built there";
 }
 
-// What the cheapest Imperial Highway from its junction to the city still costs, by the ground it crosses (50 Dn a
-// cell, 100 and 200 on rough ground: economy::province_cost_shift); pieces already laid are free. -1 when there is
-// no junction or no way through.
-inline int highway_cost_left(const model::CityState& state) {
+// The cheapest way from (x, y) across the province by the ground it crosses (a command's cost, doubled or
+// quadrupled on rough ground: economy::province_cost_shift), to the first cell `goal` accepts; `free` cells cost
+// nothing (pieces already laid). -1 when there is no way through.
+template <typename Free, typename Goal>
+int province_way_cost(const model::CityState& state, int x0, int y0, int command, Free free, Goal goal) {
     namespace province = systems::province;
     namespace economy = systems::economy;
     constexpr int W = province::kMapW;
     const auto& cells = state.empire.cells;
-    const int hx = model::global_word(state, 0x6C90), hy = model::global_word(state, 0x6C8E);
-    if (cells.size() < static_cast<size_t>(W) * W || hx < 0 || hy < 0 || hx >= W || hy >= W) return -1;
-    const auto enter = [&](int cell) {  // the cost of a cell, -1 where the Highway cannot go
+    if (cells.size() < static_cast<size_t>(W) * W || x0 < 0 || y0 < 0 || x0 >= W || y0 >= W) return -1;
+    const auto enter = [&](int cell) {  // the cost of a cell, -1 where nothing can be laid
         const uint8_t t = cells[static_cast<size_t>(cell)] & 0x7F;
-        if (t == province::kCityTile || t == 0x4B) return 0;
-        if ((t >= 0x6D && t <= 0x78) || t == 0x7B || t == 0x7C) return 0;
+        if (goal(t) || free(t)) return 0;
         const bool open = (t >= 0x1D && t <= 0x35) || (t >= 0x59 && t <= 0x60);
-        if (!open && !(t >= 0x36 && t <= 0x37) && !(t >= 0x42 && t <= 0x45)) return -1;
-        return economy::kConstructionCost[kProvinceHighway] << economy::province_cost_shift(kProvinceHighway, t);
+        if (!open && !(t >= 0x36 && t <= 0x37) && !(t >= 0x42 && t <= 0x45) && !(t >= 0x6D && t <= 0x6E)) return -1;
+        return economy::kConstructionCost[static_cast<size_t>(command)] << economy::province_cost_shift(command, t);
     };
     using Node = std::pair<int, int>;  // cost, cell
     std::priority_queue<Node, std::vector<Node>, std::greater<Node>> open;
     std::vector<int> best(static_cast<size_t>(W) * W, 1 << 30);
-    const int start = hy * W + hx;
+    const int start = y0 * W + x0;
     best[static_cast<size_t>(start)] = 0;
     open.push({0, start});
     while (!open.empty()) {
         const auto [cost, cell] = open.top();
         open.pop();
         if (cost > best[static_cast<size_t>(cell)]) continue;
-        const uint8_t t = cells[static_cast<size_t>(cell)] & 0x7F;
-        if (t == province::kCityTile || t == 0x4B) return cost;
+        if (cell != start && goal(cells[static_cast<size_t>(cell)] & 0x7F)) return cost;
         const int x = cell % W, y = cell / W;
         for (const auto& [dx, dy] : {Node{0, -1}, Node{1, 0}, Node{0, 1}, Node{-1, 0}}) {
             if (x + dx < 0 || y + dy < 0 || x + dx >= W || y + dy >= W) continue;
@@ -158,6 +164,24 @@ inline int highway_cost_left(const model::CityState& state) {
         }
     }
     return -1;
+}
+
+inline bool province_city_tile(uint8_t t) { return t == systems::province::kCityTile || t == 0x4B; }
+inline bool province_highway_tile(uint8_t t) { return (t >= 0x6D && t <= 0x78) || t == 0x7B || t == 0x7C; }
+
+// What the cheapest Imperial Highway from its junction to the city still costs (50 Dn a cell, 100 and 200 on rough
+// ground); pieces already laid are free. -1 when there is no junction or no way through.
+inline int highway_cost_left(const model::CityState& state) {
+    return province_way_cost(state, model::global_word(state, 0x6C90), model::global_word(state, 0x6C8E),
+                             kProvinceHighway, province_highway_tile, province_city_tile);
+}
+
+// What the cheapest road from a town to the city, or to the Highway (which a road joins by crossing it), costs at
+// 30 Dn a cell on open ground; roads already laid are free. -1 when there is no way.
+inline int town_road_cost(const model::CityState& state, int x, int y) {
+    return province_way_cost(
+        state, x, y, kProvinceRoad, [](uint8_t t) { return t >= 0x36 && t <= 0x41; },
+        [](uint8_t t) { return province_city_tile(t) || province_highway_tile(t); });
 }
 
 // The cells to frame on the province map while a road or the Highway is in hand: the Highway's junction, the city, and

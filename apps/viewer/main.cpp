@@ -814,12 +814,18 @@ int main(int argc, char** argv) {
     std::string toast_text;                            // a line of feedback ("Quicksaved") shown a moment
     Uint32 toast_until = 0;
     bool toast_place = false;  // a click on it goes to the province cell (toast_x, toast_y)
+    bool toast_news = false;   // news, which a refusal does not replace
+    int toast_game_frames = 0;  // a sticky toast: the game frames it stays for, whatever the clock says
+    constexpr int kStickyToastFrames = 120;  // 8 s at the original's pace
+    bool autosave_toast_due = false;  // an autosave written under a page: said once back on the map
     int toast_x = 0, toast_y = 0;
     ui::Rect toast_box{};      // where it was last drawn
     const auto show_toast = [&](const std::string& text, Uint32 ms = 1800) {
         toast_text = text;
         toast_until = SDL_GetTicks() + ms;
         toast_place = false;
+        toast_news = false;
+        toast_game_frames = 0;
     };
     // The same for something that happened on the province map: a click on the line goes there.
     const auto show_place_toast = [&](const std::string& text, int x, int y, Uint32 ms) {
@@ -827,16 +833,29 @@ int main(int argc, char** argv) {
         toast_place = true;
         toast_x = x;
         toast_y = y;
+        toast_game_frames = kStickyToastFrames;
+        toast_news = true;
     };
-    const auto toast_live = [&]() { return !toast_text.empty() && SDL_GetTicks() < toast_until; };
+    // A toast lives its time, and a sticky one also until the game has run on for a while: news a player has to act on
+    // is not gone while they read, or while the clock is stopped (round 3 of the agents' play, 2026-12-22).
+    const auto toast_live = [&]() {
+        return !toast_text.empty() && (SDL_GetTicks() < toast_until || toast_game_frames > 0);
+    };
+    // A refusal's reason: never over news the player has to see (a link made, an army's damage, Rome's aid).
+    const auto show_refusal = [&](const std::string& text) {
+        if (toast_live() && toast_news) return;
+        show_toast(text, 2500);
+    };
     // What the province map has seen happen: links made and cut, roads wrecked, towns looted (guidance.hpp).
     viewer::ProvinceWatch province_watch;
     const auto watch_province = [&](bool by_player) {
         const viewer::ProvinceEvent event = province_watch.look(state, by_player);
         if (event == viewer::ProvinceEvent::None || !screenshot_path.empty()) return;
         const char* text = ui::tr(viewer::province_event_text(event));
-        if (event == viewer::ProvinceEvent::HighwayLinked || event == viewer::ProvinceEvent::TownLinked)
+        if (event == viewer::ProvinceEvent::HighwayLinked || event == viewer::ProvinceEvent::TownLinked) {
             show_toast(text, 5000);
+            toast_news = true;
+        }
         else
             show_place_toast(text, province_watch.x, province_watch.y, 8000);
         std::printf("province: %s (%d,%d)\n", viewer::province_event_text(event), province_watch.x, province_watch.y);
@@ -875,6 +894,7 @@ int main(int argc, char** argv) {
     // not every frame runs a step, but every frame draws and counts the message.
     auto advance_step = [&]() {
         const int month_before = sim.month;
+        if (toast_game_frames > 0) --toast_game_frames;
         if (!systems::month::run_frame(state, sim)) return false;
         watch_province(false);
         city_image_dirty = true;
@@ -931,10 +951,11 @@ int main(int argc, char** argv) {
     const auto funds_refusal = [&](int cost) {
         if (systems::economy::grant_emergency_funds(state)) {
             std::printf("Rome sends 500 Dn in emergency funds\n");
-            show_toast(ui::tr("Rome sends 500 Dn in aid, this once"), 5000);
+            show_toast(ui::tr("Rome sends 500 Dn in aid - build again"), 5000);
+            toast_news = true;
         } else {
             std::printf("not enough funds: %d Dn\n", cost);
-            show_toast(std::string(ui::tr("Not enough money")) + " - " + std::to_string(cost) + " Dn", 3000);
+            show_refusal(std::string(ui::tr("Not enough money")) + " - " + std::to_string(cost) + " Dn");
         }
     };
     auto place_tool = [&](systems::construction::CommandId tool, int x, int y, bool dragging = false) {
@@ -1011,7 +1032,7 @@ int main(int argc, char** argv) {
             economy::charge(state, cost);
             if (draggable) drag_refund += cost;
         } else if (!dragging || (draggable && tool != construction::CommandId::Plaza && tool != construction::CommandId::Tower)) {
-            if (const char* why = viewer::city_refusal(state.city, tool, forum_grade, x, y)) show_toast(ui::tr(why), 2500);
+            if (const char* why = viewer::city_refusal(state.city, tool, forum_grade, x, y)) show_refusal(ui::tr(why));
         }
         return placed;
     };
@@ -1317,8 +1338,13 @@ int main(int argc, char** argv) {
         autosave_countdown = settings.autosave_years;
     };
     // Writing and reading one save file, for the Forum's slots, the quick keys and the autosave.
+    // The views' scroll into the save's words before it is written, as the original's save does (DS:0x6CB0-0x6CB6);
+    // without it a Gaius save loaded at the map's top-left corner and the city looked gone (round 3, 2026-12-22).
+    // Set once the cameras exist.
+    std::function<void()> store_view;
     const auto write_state = [&](const std::string& path) {
         try {
+            if (store_view) store_view();
             const formats::save::SaveFile file = model::serialize(state);
             formats::save::write(file, path);
             saved_fingerprint = viewer::save_fingerprint(file.raw);
@@ -1357,6 +1383,10 @@ int main(int argc, char** argv) {
         const fs::path dir = saves_dir();
         if (write_state((dir / viewer::autosave_file_name(viewer::next_autosave(dir))).string())) {
             if (toast_live() && toast_place) return;  // the news from the province stays
+            if (screen != Screen::City && screen != Screen::Province) {
+                autosave_toast_due = true;  // not over a page's title (the promotion's, round 3)
+                return;
+            }
             show_toast(ui::tr("Autosaved (find it under Load)"), 4000);
         } else {
             show_toast(ui::tr("Autosave failed"));
@@ -1432,7 +1462,8 @@ int main(int argc, char** argv) {
     // written under the name typed. `cancelled` only matters for a save, which Escape or the right button calls off.
     const auto finish_name_entry = [&](bool cancelled) {
         platform::set_text_entry(false);
-        toast_until = 0;  // "Type a name ..." is done with (it stood over the arrival's map and welcome before)
+        toast_until = 0;
+        toast_game_frames = 0;  // "Type a name ..." is done with (it stood over the arrival's map and welcome before)
         if (name_save_slot >= 0) {
             const int slot = name_save_slot;
             name_save_slot = -1;
@@ -1775,7 +1806,7 @@ int main(int argc, char** argv) {
         if (built != province::Built::Refused)
             province_image_dirty = true;
         else if (const char* why = viewer::province_refusal(state, id, x, y))
-            show_toast(ui::tr(why), 2500);
+            show_refusal(ui::tr(why));
         return built != province::Built::Refused;
     };
     // A click on the province map with the selected command.
@@ -2005,6 +2036,16 @@ int main(int argc, char** argv) {
         };
         int province_hover = -1;
         Camera pcam(40.0 * render::kProvincePx, 40.0 * render::kProvincePx);
+        store_view = [&]() {
+            if (!city_view_from_save) {
+                model::set_global_word(state, kCityViewColumn, std::clamp(static_cast<int>(cam.x) / city_cell_px, 0, 80));
+                model::set_global_word(state, kCityViewRow, std::clamp(static_cast<int>(cam.y) / city_cell_px, 0, 89));
+            }
+            if (!province_view_from_save) {
+                model::set_global_word(state, kProvinceViewColumn, std::clamp(static_cast<int>(pcam.x) / render::kProvincePx, 0, 20));
+                model::set_global_word(state, kProvinceViewRow, std::clamp(static_cast<int>(pcam.y) / render::kProvincePx, 0, 29));
+            }
+        };
         pcam.visible_h = kLogicalH - (province_orig() ? province_toolbar.panel().h : province_bar.frame.h);
         pcam.clamp();
         int page_hovered = -1;
@@ -2685,6 +2726,7 @@ int main(int argc, char** argv) {
                 order_cohort = patrol_x = patrol_y = -1;
                 province_image_dirty = true;
                 toast_until = 0;
+                toast_game_frames = 0;
                 return;
             }
             if (message_visible() && message_box().contains(lx, ly)) {
@@ -2783,11 +2825,27 @@ int main(int argc, char** argv) {
                     }
                 }
                 if (province_panel_contains(lx, ly)) return;
+                if (province_orig() && have_interface_art && !message_visible() && sim.year_banner <= 0 && lx < 42 && ly < 42) {
+                    // The minimap (one pixel a cell): Gaius takes the view there, centred.
+                    pcam.x = (std::min(lx, 39) - 10) * render::kProvincePx;
+                    pcam.y = (std::min(ly, 39) - 5) * render::kProvincePx;
+                    pcam.clamp();
+                    province_image_dirty = true;
+                    return;
+                }
                 if (!province_armed) return;  // command mode: the map does nothing until a command is chosen
                 province_px = static_cast<int>(pcam.x + lx / pcam.zoom);
                 province_py = static_cast<int>(pcam.y + ly / pcam.zoom);
                 province_click(province_px / render::kProvincePx, province_py / render::kProvincePx);
                 province_px = province_py = -1;
+                return;
+            }
+            if (toolbar.original_bar() && have_interface_art && screen == Screen::City && !message_visible() &&
+                sim.year_banner <= 0 && lx < 27 && ly < 27) {
+                // The minimap (one pixel a block of 4 x 4 cells): the view goes there, and nothing is built under it.
+                cam.x = (std::clamp(lx - 1, 0, 24) * 4 + 2 - 10) * city_cell_px;
+                cam.y = (std::clamp(ly - 1, 0, 24) * 4 + 2 - 5) * city_cell_px;
+                cam.clamp();
                 return;
             }
             int hit = toolbar.hit_test(lx, ly);
@@ -3807,15 +3865,20 @@ int main(int argc, char** argv) {
                 }
                 if (now - last_step_ms >= step_ms()) last_step_ms = now;  // behind: drop the backlog
             }
+            if (autosave_toast_due && (screen == Screen::City || screen == Screen::Province) && !toast_live()) {
+                autosave_toast_due = false;
+                show_toast(ui::tr("Autosaved (find it under Load)"), 4000);
+            }
             if (save_mode && screen != Screen::Start && screen != Screen::Arrival && screen != Screen::Ending) {
                 watch_province(true);  // what the player laid or cleared since the last frame
                 // Said where the arrows are pressed, and again each year on the map. A site without people has no unrest.
                 const bool risk = viewer::unrest_risk(state) && model::global_word(state, 0x6C10) > 0;
                 if (!risk) unrest_warned = false;
                 if (risk && !unrest_warned && !(toast_live() && toast_place) && screenshot_path.empty() &&
-                    (screen == Screen::City || screen == Screen::Province || screen == Screen::Forum)) {
+                    (screen == Screen::City || screen == Screen::Province)) {  // not over a page's title
                     unrest_warned = true;
                     show_toast(ui::tr("Unrest - lower tax or conscription"), 6000);
+                    toast_game_frames = kStickyToastFrames;
                 }
             }
             // The automatic save a year's end or a promotion offer asked for (the step is over, so the city is whole).
@@ -4202,8 +4265,9 @@ int main(int argc, char** argv) {
                         if (t != systems::province::kCityTile || !font) continue;
                         const char* name = ui::tr("Your city");
                         const int tw = ui::game_text_width(name, 1, *font);
-                        const int tx = r.x + cell / 2 - tw / 2, ty = r.y >= 13 ? r.y - 12 : r.y + cell + 4;
-                        if (tx >= 0 && tx + tw <= kLogicalW && ty >= 0 && ty + 10 <= static_cast<int>(pcam.visible_h))
+                        const int tx = std::clamp(r.x + cell / 2 - tw / 2, 2, kLogicalW - tw - 2);
+                        const int ty = r.y >= 13 ? r.y - 12 : r.y + cell + 4;
+                        if (r.x + cell > 0 && r.x < kLogicalW && ty >= 0 && ty + 10 <= static_cast<int>(pcam.visible_h))
                             ui::draw_game_text(frame, kLogicalW, kLogicalH, tx, ty, name, 1, *font);
                     }
                 }
@@ -4325,7 +4389,7 @@ int main(int argc, char** argv) {
             // A line of feedback for a moment ("Quicksaved"), and the reason time is stopped while the player is away.
             // On a touch screen the keyboard covers the name dialog, so the name as typed is shown at the top too.
             const bool naming_on_touch = save_mode && screen == Screen::NameEntry && has_touch;
-            if (save_mode && (naming_on_touch || focus_paused || (!toast_text.empty() && SDL_GetTicks() < toast_until))) {
+            if (save_mode && (naming_on_touch || focus_paused || toast_live())) {
                 const std::string line = naming_on_touch ? ui::trimmed_name(ui::name_text(name_entry)) + "_"
                                          : focus_paused  ? std::string(ui::tr("Paused"))
                                                          : toast_text;
@@ -4465,7 +4529,7 @@ int main(int argc, char** argv) {
                        << ", \"average\": " << g(adm::kAverage) << "}"
                        << ",\n  \"speed\": " << sim.speed
                        << ",\n  \"message\": " << quote(sim.messages.showing() ? sim.messages.current.text : std::string())
-                       << ",\n  \"toast\": " << quote(SDL_GetTicks() < toast_until ? toast_text : std::string())
+                       << ",\n  \"toast\": " << quote(toast_live() ? toast_text : std::string())
                        << ",\n  \"tool\": " << quote(tool_armed ? systems::construction::command_name(kBuildTools[tool_index]) : "")
                        << ",\n  \"tutorial\": " << (settings.tutorial ? settings.tutorial_step : -1)
                        << ",\n  \"city_view\": {\"x\": " << static_cast<int>(cam.x) << ", \"y\": " << static_cast<int>(cam.y)
