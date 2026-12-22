@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <functional>
 #include <queue>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -393,6 +394,34 @@ inline const char* rating_cap_text(const RatingCap& cap) {
     if (cap.prosperity) return "Prosperity needs more people -";
     if (cap.culture) return "Culture needs more people -";
     return nullptr;
+}
+
+// The type chosen in the Select Forum Type / Select Industry Type menu, as it is shown by the pointer: the menu opens
+// on the button, and every later click repeats the last choice. "Workshop - Wheat", "Forum - Aventine" (the
+// original's names, which the menus show in English); empty for any other command.
+inline std::string chosen_type_label(systems::construction::CommandId tool, int forum_grade, int workshop_goods) {
+    namespace construction = systems::construction;
+    const char* type = nullptr;
+    if (tool == construction::CommandId::Forum)
+        type = construction::kForumTypeNames[static_cast<size_t>(std::clamp(forum_grade, 0, 7))];
+    else if (tool == construction::CommandId::Workshop)
+        type = construction::kWorkshopGoodsNames[static_cast<size_t>(std::clamp(workshop_goods, 0, 7))];
+    if (!type) return {};
+    return std::string(construction::command_name(tool)) + " - " + type;
+}
+
+// How many workshops make `goods` (table_8, DS:0x5816, the count actors::workshop_level reads) when there is more than
+// one, else 0: from two on, each of them produces a level less.
+inline int shared_goods_count(const model::CityState& state, int goods) {
+    if (goods < 0 || goods > 7 || static_cast<size_t>(goods) >= state.table_8.size()) return 0;
+    const int count = static_cast<int8_t>(state.table_8[static_cast<size_t>(goods)]);
+    return count > 1 ? count : 0;
+}
+// The line's translated words; shared_goods_line puts "Wheat x2 - " in front.
+inline const char* shared_goods_words() { return "workshops earn less"; }
+inline std::string shared_goods_line(int goods, int count, const std::string& words) {
+    return std::string(systems::construction::kWorkshopGoodsNames[static_cast<size_t>(std::clamp(goods, 0, 7))]) + " x" +
+           std::to_string(count) + " - " + words;
 }
 
 // Whether the people's tax and the conscription together make unrest grow everywhere: a base of 0 or more

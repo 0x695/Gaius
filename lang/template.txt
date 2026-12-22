@@ -42,6 +42,7 @@ buildings burned (click) =
 Ratings need more people - = 
 Prosperity needs more people - = 
 Culture needs more people - = 
+workshops earn less = 
 Rome sends 500 Dn in aid - build again = 
 Not enough money = 
 Auto = 

@@ -8667,6 +8667,29 @@ static void test_guidance() {
     set_global_word(*st, admin::kProsperity, 14);
     CHECK(viewer::rating_cap_text(viewer::rating_cap(*st)) == nullptr);
 
+    // The type the menu chose, shown by the pointer, and the second workshop of one goods.
+    CHECK(viewer::chosen_type_label(CommandId::Workshop, 0, 6) == "Workshop - Wheat");
+    CHECK(viewer::chosen_type_label(CommandId::Forum, 0, 6) == "Forum - Aventine");
+    CHECK(viewer::chosen_type_label(CommandId::Forum, 7, 0) == "Forum - Romanum");
+    CHECK(viewer::chosen_type_label(CommandId::Housing, 0, 0).empty());
+    {
+        auto shop = std::make_unique<gaius::model::CityState>(gaius::model::blank_state());
+        for (auto& row : shop->city.tile) row.fill(0x1D);
+        CHECK(viewer::shared_goods_count(*shop, 6) == 0);
+        CHECK(construction::place_workshop(*shop, 6, 10, 10) && viewer::shared_goods_count(*shop, 6) == 0);
+        CHECK(construction::place_workshop(*shop, 2, 20, 10) && viewer::shared_goods_count(*shop, 6) == 0);
+        CHECK(construction::place_workshop(*shop, 6, 30, 10) && viewer::shared_goods_count(*shop, 6) == 2);
+        CHECK(viewer::shared_goods_count(*shop, 2) == 0 && viewer::shared_goods_count(*shop, -1) == 0 &&
+              viewer::shared_goods_count(*shop, 8) == 0);
+    }
+    CHECK(viewer::shared_goods_line(2, 12, viewer::shared_goods_words()) == "Pottery x12 - workshops earn less");
+    for (const char* language : {"en", "de", "fr"}) {  // the longest line fits (Pottery, two digits)
+        if (std::string(language) != "en")
+            gaius::ui::set_catalog(gaius::ui::parse_catalog(language, gaius::ui::embedded_language_file(std::string(language) + ".txt")));
+        CHECK(viewer::shared_goods_line(2, 30, gaius::ui::tr(viewer::shared_goods_words())).size() <= 38);
+        gaius::ui::set_catalog(gaius::ui::Catalog{"en", "English", {}});
+    }
+
     // What the month took away: the tally names the main cause and its last place; every line fits in every language.
     using Loss = gaius::systems::month::SimState::Loss;
     viewer::LossTally tally;
