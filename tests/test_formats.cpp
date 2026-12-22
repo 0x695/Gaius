@@ -8583,6 +8583,13 @@ static void test_guidance() {
     CHECK(says(viewer::province_refusal(*st, viewer::kProvinceRoad, 30, 30), "Cross the Highway on a straight piece"));
     CHECK(says(viewer::province_refusal(*st, viewer::kProvinceHighway, 32, 30), "Cross a road on a straight piece"));
     CHECK(says(viewer::province_refusal(*st, viewer::kProvinceHighway, 31, 30), nullptr));  // its own piece
+    CHECK(says(viewer::province_refusal(*st, viewer::kProvinceFort, 31, 30), "Something is in the way"));  // a click
+    // The two towns whose tiles lie among the Highway's are still towns.
+    for (const uint8_t town : {uint8_t{0x79}, uint8_t{0x7A}}) {
+        at(33, 30) = town;
+        CHECK(says(viewer::province_refusal(*st, viewer::kProvinceHighway, 33, 30), "That is a town, not your city"));
+    }
+    at(33, 30) = 0x1D;
     at(30, 30) = at(31, 30) = at(32, 30) = 0x1D;
     CHECK(viewer::highway_cost_left(*st) == 9 * 50);
     for (int y = 0; y < 40; ++y) at(4, y) = 0x2D;  // a band of rough ground, 100 Dn a cell, then worse

@@ -863,9 +863,10 @@ int main(int argc, char** argv) {
     const auto toast_live = [&]() {
         return !toast_text.empty() && (SDL_GetTicks() < toast_until || toast_game_frames > 0);
     };
-    // A refusal's reason: never over news the player has to see (a link made, an army's damage, Rome's aid).
+    // A refusal's reason: never over news the player has to see (a link made, an army's damage, Rome's aid). Once the
+    // news has had its own time, a refusal may replace it: held by the stopped clock it would silence them all.
     const auto show_refusal = [&](const std::string& text) {
-        if (toast_live() && toast_news) return;
+        if (toast_news && SDL_GetTicks() < toast_until) return;
         show_toast(text, 2500);
     };
     // What the province map has seen happen: links made and cut, roads wrecked, towns looted (guidance.hpp).
@@ -914,6 +915,15 @@ int main(int argc, char** argv) {
                     losses.count[1], losses.count[2], losses.count[3]);
         losses.clear();
         return true;
+    };
+    // Another city or province: what was waiting to be said, or could be clicked to, belonged to the one before.
+    const auto forget_news = [&]() {
+        toast_until = 0;
+        toast_game_frames = 0;
+        losses.clear();
+        losses_due = cap_due = false;
+        unrest_warned = false;
+        province_watch.reset();
     };
     // One frame every 66 ms ("Original" pace, measured on the GOG release: a game year in about 85 s at the top speed,
     // so a month of 106 steps in about 7 s) or every 19 ms ("Fast": a month in about 2 s); the walkers move a pixel
@@ -1301,10 +1311,8 @@ int main(int argc, char** argv) {
         sim.speed = speed;
         sim.random = random;
         install_hooks();
-        province_watch.reset();
+        forget_news();
         wreck_watch.reset();
-        unrest_warned = false;
-        losses.clear();
         city_image_dirty = province_image_dirty = true;
         std::printf("new province: %s (%s), funds %d Dn\n", viewer::province_name(province), name,
                     model::global_word(state, systems::economy::kFunds));
@@ -1395,10 +1403,8 @@ int main(int argc, char** argv) {
         install_hooks();
         city_image_dirty = province_image_dirty = true;
         province_view_from_save = city_view_from_save = true;
-        province_watch.reset();
+        forget_news();
         wreck_watch.reset();
-        unrest_warned = false;
-        losses.clear();
         governor_name = ui::governor_name(state);  // 0x054CA: the loader copies it back
         autosave_countdown = settings.autosave_years;
     };
@@ -1847,7 +1853,7 @@ int main(int argc, char** argv) {
         // city Barracks' message).
         if (id == 29 && model::global_word(state, 0x6C12) >= 10) {
             // Gaius's own word for it: a player with the money clicked eight times and saw nothing (2026-10-11).
-            show_toast(ui::tr("Ten Cohorts is the most a province has"), 3000);
+            show_refusal(ui::tr("Ten Cohorts is the most a province has"));
             return false;
         }
         const uint8_t tile = state.empire.cells[static_cast<size_t>(y) * province::kMapW + x] & 0x7F;
@@ -3954,11 +3960,12 @@ int main(int argc, char** argv) {
                 // Said where the arrows are pressed, and again each year on the map. A site without people has no unrest.
                 const bool risk = viewer::unrest_risk(state) && model::global_word(state, 0x6C10) > 0;
                 if (!risk) unrest_warned = false;
-                if (risk && !unrest_warned && !(toast_live() && toast_place) && screenshot_path.empty() &&
+                if (risk && !unrest_warned && !(toast_live() && toast_news) && screenshot_path.empty() &&
                     (screen == Screen::City || screen == Screen::Province)) {  // not over a page's title
                     unrest_warned = true;
                     show_toast(ui::tr("Unrest - lower tax or conscription"), 6000);
                     toast_game_frames = kStickyToastFrames;
+                    toast_news = true;  // or the month's losses, due in this same frame at a year's turn, replace it
                 }
                 if (losses_due && tell_losses(screen == Screen::City || screen == Screen::Province)) losses_due = false;  // a month's account, at its end
                 if (cap_due && !toast_live() && screenshot_path.empty() &&
@@ -3968,6 +3975,7 @@ int main(int argc, char** argv) {
                     if (const char* words = viewer::rating_cap_text(cap)) {
                         show_toast(std::string(ui::tr(words)) + " " + std::to_string(cap.people), 6000);
                         toast_game_frames = kStickyToastFrames;
+                        toast_news = true;
                     }
                 }
             }

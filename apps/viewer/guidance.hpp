@@ -139,8 +139,9 @@ inline const char* province_refusal(const model::CityState& state, int command, 
     // a road beside it or at its corner does not join it either, which players of round 3 did not know.
     if (command == kProvinceRoad && t >= 0x6F && t <= 0x78) return "Cross the Highway on a straight piece";
     if (command == kProvinceHighway && t >= 0x38 && t <= 0x41) return "Cross a road on a straight piece";
-    // Over the player's own pieces a drag says nothing: they are where they should be.
-    if ((t >= 0x36 && t <= 0x49) || (t >= 0x62 && t <= 0x7C)) return nullptr;
+    // Over the player's own pieces a drag says nothing: they are where they should be. Two of the towns (0x79, 0x7A)
+    // lie among those tiles, and a Fort is a click, not a drag.
+    if (command != kProvinceFort && !town && ((t >= 0x36 && t <= 0x49) || (t >= 0x62 && t <= 0x7C))) return nullptr;
     if (way && town) {
         if (command == kProvinceHighway) return "That is a town, not your city";
         return nullptr;
