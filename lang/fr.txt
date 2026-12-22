@@ -438,3 +438,4 @@ buildings burned (click) = batiments brules (clic)
 Ratings need more people - = Notes veulent plus de monde -
 Prosperity needs more people - = Prosperite veut plus de monde -
 Culture needs more people - = Culture veut plus de monde -
+workshops earn less = ateliers moins rentables

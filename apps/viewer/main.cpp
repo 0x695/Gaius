@@ -265,6 +265,26 @@ void render_sprite_view(const formats::IndexedImage& img, const formats::Palette
     }
 }
 
+// A line of feedback in its box (the toast, the chosen type by the pointer): dark with a gold edge.
+int line_box_width(const std::string& line, const ui::GameFont* font) {
+    return (font ? ui::game_text_width(line.c_str(), 1, *font) : ui::text_width(line.c_str(), 1)) + 10;
+}
+void draw_boxed_line(std::vector<uint8_t>& rgb, const ui::Rect& box, const std::string& line, const ui::GameFont* font) {
+    for (int y = box.y; y < box.y + box.h; ++y)
+        for (int x = box.x; x < box.x + box.w; ++x) {
+            if (x < 0 || y < 0 || x >= kLogicalW || y >= kLogicalH) continue;
+            const bool edge = y == box.y || x == box.x || y == box.y + box.h - 1 || x == box.x + box.w - 1;
+            const size_t i = (static_cast<size_t>(y) * kLogicalW + x) * 3;
+            rgb[i] = edge ? 212 : 38;
+            rgb[i + 1] = edge ? 165 : 10;
+            rgb[i + 2] = edge ? 55 : 10;
+        }
+    if (font)
+        ui::draw_game_text(rgb, kLogicalW, kLogicalH, box.x + 5, box.y + 2, line.c_str(), 1, *font);
+    else
+        ui::draw_text(rgb, kLogicalW, kLogicalH, box.x + 5, box.y + 2, line.c_str(), 1, formats::RGB{242, 210, 122});
+}
+
 }  // namespace
 
 namespace {
@@ -952,12 +972,9 @@ int main(int argc, char** argv) {
     auto tool_label = [&]() -> std::string {
         namespace construction = systems::construction;
         const auto tool = kBuildTools[tool_index];
-        if (tool == construction::CommandId::Forum)
-            return "Forum grade " + std::to_string(forum_grade + 1) + ", " +
-                   std::to_string(construction::kForumGradeCost[static_cast<size_t>(forum_grade)]) + " Dn";
-        if (tool == construction::CommandId::Workshop)
-            return std::string("Workshop: ") + construction::kWorkshopGoodsNames[static_cast<size_t>(workshop_goods)] +
-                   ", " + std::to_string(systems::economy::construction_cost(tool)) + " Dn";
+        const std::string chosen = viewer::chosen_type_label(tool, forum_grade, workshop_goods);
+        if (!chosen.empty())
+            return chosen + ", " + std::to_string(systems::economy::construction_cost(tool, forum_grade)) + " Dn";
         const int cost = systems::economy::construction_cost(tool);
         return std::string(construction::command_name(tool)) + (cost > 0 ? ", " + std::to_string(cost) + " Dn" : "");
     };
@@ -1058,6 +1075,12 @@ int main(int argc, char** argv) {
         if (placed) {
             economy::charge(state, cost);
             if (draggable) drag_refund += cost;
+            // Said once, as it is built (actors::workshop_level takes levels off for the same goods).
+            if (tool == construction::CommandId::Workshop) {
+                const int shared = viewer::shared_goods_count(state, workshop_goods);
+                if (shared > 0 && !(toast_live() && toast_news))
+                    show_toast(viewer::shared_goods_line(workshop_goods, shared, ui::tr(viewer::shared_goods_words())), 4000);
+            }
         } else if (!dragging || (draggable && tool != construction::CommandId::Plaza && tool != construction::CommandId::Tower)) {
             if (const char* why = viewer::city_refusal(state.city, tool, forum_grade, x, y)) show_refusal(ui::tr(why));
         }
@@ -4273,6 +4296,16 @@ int main(int argc, char** argv) {
                     // 0x2141D: the cost, 1 to 3 digits, at the cell's left two rows down (not for a Fort at the far right).
                     const std::string cost = std::to_string(systems::economy::construction_cost(tool, forum_grade));
                     if (have_font) ui::draw_game_text(frame, kLogicalW, kLogicalH, sx, sy + 2, cost.c_str(), 1, game_font);
+                    // Gaius's own: the Forum type or goods chosen, under the footprint (above it near the bar).
+                    const std::string chosen = viewer::chosen_type_label(tool, forum_grade, workshop_goods);
+                    if (!chosen.empty()) {
+                        const ui::GameFont* label_font = have_font ? &game_font : nullptr;
+                        const int bw = line_box_width(chosen, label_font);
+                        const int side = static_cast<int>(viewer::command_footprint(tool, forum_grade).second * city_cell_px * cam.zoom);
+                        int by = sy + side + 1;
+                        if (by + 12 > static_cast<int>(cam.visible_h)) by = sy - static_cast<int>(seed.rise * cam.zoom) - 13;
+                        draw_boxed_line(frame, {std::clamp(sx, 0, kLogicalW - bw), std::max(0, by), bw, 12}, chosen, label_font);
+                    }
                 }
                 if (screen == Screen::Choice && choice_overlay()) {
                     const int hover_item =
@@ -4448,29 +4481,15 @@ int main(int argc, char** argv) {
                 const std::string line = naming_on_touch ? ui::trimmed_name(ui::name_text(name_entry)) + "_"
                                          : focus_paused  ? std::string(ui::tr("Paused"))
                                                          : toast_text;
-                const int text_w = font ? ui::game_text_width(line.c_str(), 1, *font) : ui::text_width(line.c_str(), 1);
-                const bool on_map = screen == Screen::City || screen == Screen::Province;
+                                const bool on_map = screen == Screen::City || screen == Screen::Province;
                 const int floor_y = on_map ? static_cast<int>((screen == Screen::Province ? pcam : cam).visible_h) : kLogicalH;
                 // On a map above the bar (and above the tutorial's goal line when that is showing); on any other screen
                 // at the top, where it cannot cover a page's buttons (an autosave's toast hid the promotion's Accept).
                 const ui::Rect box = naming_on_touch || !on_map
-                                         ? ui::Rect{4, 2, text_w + 10, 12}
-                                         : ui::Rect{4, floor_y - 14 - (tutorial_goal.empty() ? 0 : 14) - (tutorial_keep.empty() ? 0 : 13), text_w + 10, 12};
+                                         ? ui::Rect{4, 2, line_box_width(line, font), 12}
+                                         : ui::Rect{4, floor_y - 14 - (tutorial_goal.empty() ? 0 : 14) - (tutorial_keep.empty() ? 0 : 13), line_box_width(line, font), 12};
                 toast_box = box;
-                for (int y = box.y; y < box.y + box.h; ++y)
-                    for (int x = box.x; x < box.x + box.w; ++x) {
-                        if (x < 0 || y < 0 || x >= kLogicalW || y >= kLogicalH) continue;
-                        const bool edge = y == box.y || x == box.x || y == box.y + box.h - 1 || x == box.x + box.w - 1;
-                        const size_t i = (static_cast<size_t>(y) * kLogicalW + x) * 3;
-                        frame[i] = edge ? 212 : 38;
-                        frame[i + 1] = edge ? 165 : 10;
-                        frame[i + 2] = edge ? 55 : 10;
-                    }
-                if (font)
-                    ui::draw_game_text(frame, kLogicalW, kLogicalH, box.x + 5, box.y + 2, line.c_str(), 1, *font);
-                else
-                    ui::draw_text(frame, kLogicalW, kLogicalH, box.x + 5, box.y + 2, line.c_str(), 1,
-                                  formats::RGB{242, 210, 122});
+                draw_boxed_line(frame, box, line, font);
             }
             // The pointer. Gaius's is the system's (cursor.hpp). The original's, an orange arrow (POINTERS frame 0), is
             // drawn into the picture over everything, and the system's goes while it is there; with a command chosen the

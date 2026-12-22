@@ -438,3 +438,4 @@ buildings burned (click) = Gebaeude abgebrannt (Klick)
 Ratings need more people - = Wertungen wollen mehr Einwohner -
 Prosperity needs more people - = Wohlstand will mehr Einwohner -
 Culture needs more people - = Kultur will mehr Einwohner -
+workshops earn less = alle bringen weniger
