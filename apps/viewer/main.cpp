@@ -2107,6 +2107,7 @@ int main(int argc, char** argv) {
             return -1;
         };
         int province_hover = -1;
+        bool highway_was_in_hand = false;  // the Highway was in hand on the province map at the last frame
         Camera pcam(40.0 * render::kProvincePx, 40.0 * render::kProvincePx);
         store_view = [&]() {
             if (!city_view_from_save) {
@@ -2141,6 +2142,21 @@ int main(int argc, char** argv) {
             const int text_w = have_font ? ui::game_text_width(line.c_str(), 1, game_font) : ui::text_width(line.c_str(), 1);
             const int floor_y = static_cast<int>((screen == Screen::Province ? pcam : cam).visible_h);
             return ui::Rect{4, floor_y - 14, text_w + 10, 12};
+        };
+        // The Highway in hand frames its junction in gold, which may sit at the map's edge: its cell on the screen, and
+        // whether the province minimap would cover it (the minimap then stands aside).
+        const auto highway_in_hand = [&]() {
+            return province_armed && kProvinceCommands[province_command].id == viewer::kProvinceHighway;
+        };
+        const auto junction_under_minimap = [&]() {
+            if (!highway_in_hand()) return false;
+            const int cell = static_cast<int>(render::kProvincePx * pcam.zoom);
+            for (const auto& [x, y] : viewer::province_marks(state, true, false, false)) {
+                const int sx = static_cast<int>((x * render::kProvincePx - pcam.x) * pcam.zoom);
+                const int sy = static_cast<int>((y * render::kProvincePx - pcam.y) * pcam.zoom);
+                if (sx + cell > 0 && sy + cell > 0 && viewer::under_province_minimap(sx, sy)) return true;
+            }
+            return false;
         };
         // The message box, and whether it shows on this screen (the city,
         // province and maps views; the messages option DS:0x6C78 on).
@@ -2822,7 +2838,7 @@ int main(int argc, char** argv) {
                 sim.messages.current.place = systems::messages::Place::None;
                 return;
             }
-            if (screen == Screen::City && sim.year_banner > 0 && lx >= 256 && ly < 64) {
+            if ((screen == Screen::City || screen == Screen::Province) && sim.year_banner > 0 && lx >= 256 && ly < 64) {
                 // 0x0F95E: the same release over the new year's banner (x >= 256, y < 64) ends it (DS:0x6C7C = 1).
                 sim.year_banner = 1;
                 return;
@@ -2911,7 +2927,8 @@ int main(int argc, char** argv) {
                     }
                 }
                 if (province_panel_contains(lx, ly)) return;
-                if (province_orig() && have_interface_art && !message_visible() && sim.year_banner <= 0 && lx < 42 && ly < 42) {
+                if (province_orig() && have_interface_art && !message_visible() && sim.year_banner <= 0 && lx < 42 && ly < 42 &&
+                    !junction_under_minimap()) {
                     // The minimap (one pixel a cell): Gaius takes the view there, centred.
                     pcam.x = (std::min(lx, 39) - 10) * render::kProvincePx;
                     pcam.y = (std::min(ly, 39) - 5) * render::kProvincePx;
@@ -3642,12 +3659,17 @@ int main(int argc, char** argv) {
                             screen = Screen::EmpireMap;
                         }
                         break;
+                    // F2 and F3 also leave the Forum, the maps and the Empire's map for that view (0x2EDF6, the
+                    // other screens' key routine; findings section 51). The battle holds them back (DS:0x719E).
                     case platform::CommandType::GoProvince:
-                        if (save_mode && screen == Screen::City) switch_to(1);
+                    case platform::CommandType::GoCity: {
+                        const bool to_city = cmd->type == platform::CommandType::GoCity;
+                        const bool other = screen == Screen::ForumHall || screen == Screen::Forum || screen == Screen::Maps ||
+                                           screen == Screen::EmpireMap;
+                        if (save_mode && (other || screen == (to_city ? Screen::Province : Screen::City)))
+                            switch_to(to_city ? 0 : 1);
                         break;
-                    case platform::CommandType::GoCity:
-                        if (save_mode && screen == Screen::Province) switch_to(0);
-                        break;
+                    }
                     case platform::CommandType::GoForum:
                         if (save_mode && (screen == Screen::City || screen == Screen::Province)) {
                             forum_from_map = false;
@@ -4029,6 +4051,7 @@ int main(int argc, char** argv) {
                     }
                 }
             }
+            if (screen != Screen::Province) highway_was_in_hand = false;  // back with it in hand: look again
             // The effects this frame asked for, in order: one sound at a time,
             // so the last is the one heard.
             for (const int effect : systems::sounds::take()) play_effect(effect);
@@ -4155,6 +4178,24 @@ int main(int argc, char** argv) {
                     pcam.clamp();
                     province_view_from_save = false;
                 }
+                // The Highway taken up with its junction off the screen, under the minimap or behind the goal lines: the
+                // view goes to it, once, while there is still a Highway to lay.
+                if (highway_in_hand() && !highway_was_in_hand && !viewer::tutorial_census(state).highway_linked) {
+                    const std::string goal = tutorial_goal_text();
+                    const int bottom = goal.empty() ? 0 : tutorial_reserve_text().empty() ? 14 : 27;
+                    for (const auto& [x, y] : viewer::province_marks(state, true, false, false)) {
+                        const double z = pcam.zoom;
+                        const viewer::ProvinceView now{static_cast<int>(pcam.x * z), static_cast<int>(pcam.y * z)};
+                        const viewer::ProvinceView to = viewer::junction_view(
+                            now, x, y, static_cast<int>(render::kProvincePx * z), kLogicalW, static_cast<int>(pcam.visible_h),
+                            bottom, static_cast<int>(systems::province::kMapW * render::kProvincePx * z));
+                        if (to.x == now.x && to.y == now.y) continue;
+                        pcam.x = to.x / z;
+                        pcam.y = to.y / z;
+                        pcam.clamp();
+                    }
+                }
+                highway_was_in_hand = highway_in_hand();
                 if (have_province_sprites) {
                     if (province_image_dirty) {
                         render::render_province(state.empire, province_sprites, state.objects, province_image);
@@ -4167,7 +4208,7 @@ int main(int argc, char** argv) {
                 if (province_orig()) {
                     // The original's minimap (0x21F86), bar and, with the pointer on a button, its name on the plaque
                     // -- all three confirmed by DOSBox captures (dispatch findings section 55).
-                    if (have_interface_art && !message_visible() && sim.year_banner <= 0)
+                    if (have_interface_art && !message_visible() && sim.year_banner <= 0 && !junction_under_minimap())
                         viewer::draw_province_minimap(frame, kLogicalW, kLogicalH, state.empire, interface_art,
                                                       static_cast<int>(pcam.x) / render::kProvincePx,
                                                       static_cast<int>(pcam.y) / render::kProvincePx);
@@ -4485,8 +4526,9 @@ int main(int argc, char** argv) {
                                       formats::RGB{242, 210, 122});
                 }
             }
-            // 0x278A8: the new year's banner, under a message.
-            if (save_mode && have_interface_art && sim.year_banner > 0 && screen == Screen::City)
+            // 0x278A8: the new year's banner, under a message. The main loop (0xFA60) draws it on whichever of the two
+            // maps is up, right after 0x21EBF has left that map's minimap out for it.
+            if (save_mode && have_interface_art && sim.year_banner > 0 && (screen == Screen::City || screen == Screen::Province))
                 viewer::draw_year_banner(frame, kLogicalW, kLogicalH, interface_art, sim.year);
             if (save_mode && message_visible()) {
                 // 0x279AC: the message's two 28-character lines.

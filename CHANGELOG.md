@@ -53,6 +53,10 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 - W, A, S and D no longer scroll the map (S is the original's key for the Tribune); the arrow keys, the mouse at the edge and a middle-drag do.
 
 ### Fixed
+- The tutorial's goals and goal line count the people as the Treasurer does (the count the game makes once a month), not the houses as they stand that moment; the two could differ by hundreds where houses rise and fall every other month.
+- The new year's plaque shows on the province map too, as in the original: the province's minimap was already leaving room for it, for no visible reason.
+- F2 and F3 leave the Forum, the maps and the map of the Empire for the province or the city, as in the original.
+- Taking up the Highway brings its junction into view if it was off the screen, under the province's minimap or behind the tutorial's lines; where the map cannot scroll that far, the minimap steps aside while the Highway is in hand.
 - A click on the city's or the province's minimap takes the view there; with a building or a road in hand it built under the minimap.
 - Saves written by Gaius keep where the city and province views were, so a quickload or a loaded slot no longer opens at the map's top-left corner.
 - The province's news lines and the unrest warning stay until the game has run on for a while, so they are not gone while the clock is stopped or while you read; a refusal no longer replaces news, and the unrest warning and the autosave line no longer cover a page's title.

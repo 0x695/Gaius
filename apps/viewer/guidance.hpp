@@ -229,6 +229,29 @@ inline std::vector<std::pair<int, int>> province_marks(const model::CityState& s
     return marks;
 }
 
+// ---- The Highway's junction on the screen. It can sit at the map's edge, under the province minimap (the 42 x 42
+// top left) or the lines over the bar (`bottom` pixels of the view's `view_h`).
+constexpr int kProvinceMinimapPx = 42;
+
+inline bool under_province_minimap(int sx, int sy) { return sx < kProvinceMinimapPx && sy < kProvinceMinimapPx; }
+
+struct ProvinceView {
+    int x = 0, y = 0;  // the view's top left, in map pixels
+};
+
+// Where the view goes when the Highway is taken in hand: unchanged if the junction's cell (jx, jy) shows clear, else
+// centred on it, as far as the map (`map_px` square) allows.
+inline ProvinceView junction_view(ProvinceView view, int jx, int jy, int cell, int view_w, int view_h, int bottom,
+                                  int map_px) {
+    const int sx = jx * cell - view.x, sy = jy * cell - view.y;
+    const bool clear = sx >= 0 && sy >= 0 && sx + cell <= view_w && sy + cell <= view_h - bottom &&
+                       !under_province_minimap(sx, sy);
+    if (clear) return view;
+    view.x = std::clamp(jx * cell + cell / 2 - view_w / 2, 0, std::max(0, map_px - view_w));
+    view.y = std::clamp(jy * cell + cell / 2 - (view_h - bottom) / 2, 0, std::max(0, map_px - view_h));
+    return view;
+}
+
 // ---- What happened on the province map since the last look.
 enum class ProvinceEvent {
     None,

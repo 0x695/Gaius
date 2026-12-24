@@ -174,7 +174,7 @@ struct TutorialCensus {
     int rank = 0;                     // DS:0x6C30
     int forums = 0, workshops = 0;    // DS:0x6CA0, DS:0x6C9E
     int road_cells = 0, house_cells = 0, wells = 0, fountains = 0, markets = 0, bath_houses = 0, oracles = 0;
-    int population = 0;               // 4 x the housing units, as the game counts it (systems/housing.hpp)
+    int population = 0;               // DS:0x6C0E, the count the game made last (step 101)
     bool highway_junction = false;    // the province has the Imperial Highway's entry (DS:0x6C90, DS:0x6C8E)
     bool highway_linked = false;      // as province::connect_highway finds it
     int highway_cells = 0;            // from the junction to the city along the grid (0 without a junction)
@@ -214,7 +214,7 @@ inline TutorialCensus tutorial_census(const model::CityState& state) {
             (a.type() < province::kArmyType && a.state() == systems::actors::kInvade))
             ++c.armies;
     }
-    int market_cells = 0, oracle_cells = 0, units = 0;
+    int market_cells = 0, oracle_cells = 0;
     for (const auto& row : state.city.tile) {
         for (const uint8_t t : row) {
             if (city_rubble_tile(t)) ++c.rubble;
@@ -223,7 +223,6 @@ inline TutorialCensus tutorial_census(const model::CityState& state) {
             else if (t >= 0xB9 && t <= 0xBD) ++c.fountains;
             else if (t >= 0xC8 && t <= 0xD7) {
                 ++c.house_cells;
-                units += systems::housing::kPopulationUnitsPerCell[static_cast<size_t>(t - 0xC8)];
             } else if (t >= 0xE8 && t <= 0xEA) ++c.bath_houses;
             else if (t == 0xEB) ++oracle_cells;
             else if (t == 0xF4) ++market_cells;
@@ -231,7 +230,9 @@ inline TutorialCensus tutorial_census(const model::CityState& state) {
     }
     c.markets = market_cells / 4;
     c.oracles = oracle_cells / 2;
-    c.population = 4 * units;
+    // The population as the advisors and the ratings have it (DS:0x6C0E, step 101's count), not a count of the tiles
+    // now: houses that rise and fall month by month (the unemployment's land value base) made the two differ.
+    c.population = model::global_word(state, 0x6C0E);
     if (state.empire.cells.size() < static_cast<size_t>(province::kMapW) * province::kMapW) return c;
     const int hx = model::global_word(state, 0x6C90), hy = model::global_word(state, 0x6C8E);
     c.highway_junction = hx >= 0 && hx < province::kMapW && hy >= 0 && hy < province::kMapW &&
