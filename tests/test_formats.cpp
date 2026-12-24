@@ -4676,7 +4676,12 @@ void test_tutorial() {
     for (int x = 44; x < 58; ++x) construction::place(st->city, x % 3 == 0 ? CommandId::Well : CommandId::Housing, x, 53);
     for (int x = 44; x < 50; ++x) construction::place(st->city, CommandId::Housing, x, 51);
     c = viewer::tutorial_census(*st);
-    CHECK(c.house_cells == 15 && c.wells == 5 && c.population == 4 * 15);  // tents: a unit, four people each
+    // The people are the count the advisors show (DS:0x6C0E, made at step 101), not a count of the tiles as they are:
+    // houses rise and fall month by month in between.
+    CHECK(c.house_cells == 15 && c.wells == 5 && c.population == 0);
+    set_global_word(*st, 0x6C0E, 4 * 15);
+    c = viewer::tutorial_census(*st);
+    CHECK(c.population == 4 * 15);
     CHECK(viewer::tutorial_progress(1, c, false) == step_of(TutorialGoal::Work));
     // The Work step points at the Market until there is one, then at the Workshop.
     CHECK(viewer::tutorial_city_command(step_of(TutorialGoal::Work), c) == CommandId::Market);
@@ -8606,6 +8611,22 @@ static void test_guidance() {
     CHECK(viewer::highway_cost_left(*st) == -1);
     for (int y = 0; y < 40; ++y) at(4, y) = 0x1D;
     CHECK(viewer::province_marks(*st, true, false, true).size() == 2 && viewer::province_marks(*st, false, true, true).size() == 2);
+
+    // The Highway's junction on the screen (640 x 640 map, 320 x 176 view, 27 pixels of goal lines): left where it
+    // shows clear; centred when it is off the screen, under the minimap or behind the lines.
+    const auto junction = [](int cx, int cy, int jx, int jy) {
+        const viewer::ProvinceView v = viewer::junction_view({cx, cy}, jx, jy, 16, 320, 176, 27, 640);
+        return std::make_pair(v.x, v.y);
+    };
+    CHECK(junction(0, 0, 3, 5) == std::make_pair(0, 0));
+    CHECK(junction(0, 0, 0, 3) == std::make_pair(0, 0));  // under the minimap, at the map's corner: it cannot move
+    CHECK(junction(0, 208, 0, 14) == std::make_pair(0, 158));  // under the minimap: down the screen
+    CHECK(junction(0, 0, 0, 8) == std::make_pair(0, 0));     // just above the goal lines
+    CHECK(junction(0, 0, 0, 9) == std::make_pair(0, 78));    // behind them
+    CHECK(junction(160, 0, 0, 20) == std::make_pair(0, 254));
+    CHECK(junction(0, 0, 39, 39) == std::make_pair(320, 464));  // as far as the map goes
+    CHECK(viewer::under_province_minimap(41, 41) && !viewer::under_province_minimap(42, 0) &&
+          !viewer::under_province_minimap(0, 42));
 
     viewer::ProvinceWatch watch;
     CHECK(watch.look(*st, true) == ProvinceEvent::None);  // the first look says nothing
