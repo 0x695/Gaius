@@ -152,7 +152,10 @@ void run_step_impl(model::CityMap& city, SimState& sim, model::CityState* state)
         if (sim.on_loss) ctx.abandoned = &abandoned;
         ctx.random = &sim.random;
         ctx.spread_fire = [&](int x, int y, int direction) {
-            if (sim.on_loss) sim.on_loss(SimState::Loss::Fire, x, y);
+            // The notice is for the neighbour the fire takes (burn's step), so the viewer can say what stood there.
+            static constexpr int kDx[8] = {0, 1, 1, 1, 0, -1, -1, -1};
+            static constexpr int kDy[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
+            if (sim.on_loss) sim.on_loss(SimState::Loss::Fire, x + kDx[direction & 7], y + kDy[direction & 7]);
             if (state) construction::burn(*state, sim.random, x, y, direction);
             else construction::burn(city, sim.random, x, y, direction);
         };

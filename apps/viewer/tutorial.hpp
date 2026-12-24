@@ -360,8 +360,8 @@ inline std::string tutorial_best_goods(const model::CityState& state) {
 // a city of 2200 with a quarter of its people idle (month::run_economy's tables), the industry tax at 6 percent
 // took a level a year from every workshop until none earned anything (economy::industrial_tax_pressure), and
 // twenty years of building closed every year at a loss, so Prosperity never moved (administration::prosperity_year).
-enum class TutorialAdvice { None, Treasury, PeopleTax, IndustryTax, Losses, Workshops, Barbarians };
-inline constexpr int kTutorialAdviceCount = 7;
+enum class TutorialAdvice { None, Treasury, PeopleTax, IndustryTax, Losses, Workshops, Barbarians, PoorLand };
+inline constexpr int kTutorialAdviceCount = 8;
 inline constexpr int kTutorialLossYears = 3;
 struct TutorialAdviceText {
     const char* title;
@@ -386,16 +386,21 @@ inline constexpr TutorialAdviceText kTutorialAdviceTexts[] = {
      {"Barbarians are on the march. In the city they wreck all they walk into.",
       "Build a Barracks by a road near the houses - its patrols meet them. Go to Province and send your Cohort at the army.",
       "After a raid, Clear Area takes the rubble away. Build again, a lost Forum first."}},
+    {"Poor land",
+     {"Tents fold where the land is poor. A Forum or Bath Houses within two cells raise it, and so do a Market or a Plaza beside them.",
+      "People without work lower the land everywhere - build Workshops or a Market for them. Clear any rubble, which spoils the ground."}},
 };
 // Which advice the city calls for now, the first that applies and has not been given (`given` by TutorialAdvice).
-// `loss_years` is the count of years in a row that closed at a loss; `reserve` what the steps ahead cost.
+// `loss_years` is the count of years in a row that closed at a loss; `reserve` what the steps ahead cost;
+// `tents_folded` that tents have folded on poor land.
 inline TutorialAdvice tutorial_advice_due(const TutorialCensus& c, int funds, int reserve, int loss_years,
-                                          const bool given[kTutorialAdviceCount]) {
+                                          const bool given[kTutorialAdviceCount], bool tents_folded = false) {
     const auto open = [&](TutorialAdvice a) { return !given[static_cast<size_t>(a)]; };
     if (open(TutorialAdvice::Barbarians) && c.armies > 0) return TutorialAdvice::Barbarians;
     if (open(TutorialAdvice::PeopleTax) && c.people_tax > 6) return TutorialAdvice::PeopleTax;
     if (open(TutorialAdvice::IndustryTax) && c.industry_tax > 5) return TutorialAdvice::IndustryTax;
     if (open(TutorialAdvice::Treasury) && funds < reserve) return TutorialAdvice::Treasury;
+    if (open(TutorialAdvice::PoorLand) && tents_folded) return TutorialAdvice::PoorLand;
     if (open(TutorialAdvice::Losses) && loss_years >= kTutorialLossYears) return TutorialAdvice::Losses;
     if (open(TutorialAdvice::Workshops) && c.workshops >= kTutorialWorkshops && c.population >= 1000 &&
         c.best_workshop == 0)

@@ -897,6 +897,29 @@ int main(int argc, char** argv) {
     // city's size holds back. The original says neither (a fire or collapse one time in five, a folded tent never).
     viewer::LossTally losses;
     bool cap_due = false;
+    bool tents_folded = false;    // tents folded and the month has said so: the remedy is to be said
+    bool poor_land_told = false;  // once a career
+    // Cells a drag passed over and could not use (guidance.hpp, leaves_gap), framed for a while: a one-cell gap at a
+    // corner is hard to find.
+    struct GapMark {
+        int x, y;
+        bool province;
+        uint8_t tile;  // what stood there: the mark goes when that changes
+        Uint32 until;
+    };
+    std::vector<GapMark> gap_marks;
+    constexpr Uint32 kGapMarkMs = 8000;
+    const auto mark_gap = [&](int x, int y, bool province) {
+        const uint8_t tile = province ? state.empire.cells[static_cast<size_t>(y) * systems::province::kMapW + x] & 0x7F
+                                      : state.city.tile[y][x];
+        for (GapMark& g : gap_marks)
+            if (g.x == x && g.y == y && g.province == province) {
+                g.tile = tile;
+                g.until = SDL_GetTicks() + kGapMarkMs;
+                return;
+            }
+        gap_marks.push_back({x, y, province, tile, SDL_GetTicks() + kGapMarkMs});
+    };
     // Said on the map once no news is showing; until then the tally goes on adding up (a page, a notice, a link made).
     bool losses_due = false;  // a month ended: its account is to be given
     const auto tell_losses = [&](bool on_map) {  // true once given (or nothing to say)
@@ -907,9 +930,9 @@ int main(int argc, char** argv) {
             return true;
         }
         if ((toast_live() && toast_news) || !on_map) return false;
-        const int cause = losses.main_cause();
-        const std::string text = std::to_string(total) + " " + ui::tr(viewer::loss_text(cause, total == 1));
-        show_place_toast(text, losses.x[cause], losses.y[cause], 6000);
+        const auto [lx, ly] = losses.place();
+        show_place_toast(viewer::loss_line(losses), lx, ly, 6000);
+        if (losses.count[static_cast<int>(systems::month::SimState::Loss::Abandoned)] > 0) tents_folded = true;
         toast_city = true;
         std::printf("losses: %d (abandoned %d, unrest %d, upkeep %d, fire %d)\n", total, losses.count[0],
                     losses.count[1], losses.count[2], losses.count[3]);
@@ -922,6 +945,8 @@ int main(int argc, char** argv) {
         toast_game_frames = 0;
         losses.clear();
         losses_due = cap_due = false;
+        tents_folded = false;
+        gap_marks.clear();
         unrest_warned = false;
         province_watch.reset();
     };
@@ -1049,6 +1074,7 @@ int main(int argc, char** argv) {
         const int cost = economy::construction_cost(tool, forum_grade);
         if (!economy::can_afford(state, cost)) {
             funds_refusal(cost);
+            if (dragging && viewer::leaves_gap(tool, state.city.tile[y][x])) mark_gap(x, y, false);
             return false;
         }
         const bool draggable = construction::placement_spec(tool).kind == construction::PlacementKind::DragAutoTiled;
@@ -1102,7 +1128,10 @@ int main(int argc, char** argv) {
                     show_toast(viewer::shared_goods_line(workshop_goods, shared, ui::tr(viewer::shared_goods_words())), 4000);
             }
         } else if (!dragging || (draggable && tool != construction::CommandId::Plaza && tool != construction::CommandId::Tower)) {
-            if (const char* why = viewer::city_refusal(state.city, tool, forum_grade, x, y)) show_refusal(ui::tr(why));
+            if (const char* why = viewer::city_refusal(state.city, tool, forum_grade, x, y)) {
+                show_refusal(ui::tr(why));
+                if (dragging && viewer::leaves_gap(tool, state.city.tile[y][x])) mark_gap(x, y, false);
+            }
         }
         return placed;
     };
@@ -1233,7 +1262,10 @@ int main(int argc, char** argv) {
     int shore_variant = 0;  // DS:0x079C, kept from one generated city to the next
 
     auto install_hooks = [&]() {
-        sim.on_loss = [&](systems::month::SimState::Loss loss, int x, int y) { losses.add(loss, x, y); };
+        sim.on_loss = [&](systems::month::SimState::Loss loss, int x, int y) {
+            const bool inside = x >= 0 && y >= 0 && x < model::kCityW && y < model::kCityH;
+            losses.add(loss, x, y, inside ? state.city.tile[y][x] : 0);
+        };
         // The yearly routine offers a promotion. The player answers on the
         // promotion screen, so the hook leaves it unanswered and stops time;
         // the answer is applied from there (administration::accept_promotion,
@@ -1707,6 +1739,7 @@ int main(int argc, char** argv) {
                         screen = Screen::City;
                         time_running = true;
                     }
+                    poor_land_told = false;
                     if (settings.tutorial) {  // the tutorial begins with the career
                         settings.tutorial_step = 0;
                         tutorial_page_seen = tutorial_forum_visited = false;
@@ -1841,7 +1874,7 @@ int main(int argc, char** argv) {
     };
     // One province construction command on a cell, charged the way the build
     // routine charges it: the terrain's cost shift, the pleb gate and the funds.
-    auto province_place = [&](int id, int x, int y) {
+    auto province_place = [&](int id, int x, int y, bool dragging = false) {
         namespace province = systems::province;
         namespace economy = systems::economy;
         if (x < 0 || y < 0 || x >= province::kMapW || y >= province::kMapW) return false;
@@ -1860,6 +1893,9 @@ int main(int argc, char** argv) {
         const int cost = economy::kConstructionCost[static_cast<size_t>(id)] << economy::province_cost_shift(id, tile);
         if (!economy::can_afford(state, cost)) {
             funds_refusal(cost);
+            // A road, wall or Highway piece already there is no gap.
+            if (dragging && (id == 36 || id == 37 || id == 42) && viewer::province_refusal(state, id, x, y))
+                mark_gap(x, y, true);
             return false;
         }
         province::Built built = province::Built::Refused;
@@ -1877,8 +1913,10 @@ int main(int argc, char** argv) {
         if (built == province::Built::Charged) economy::charge(state, cost);
         if (built != province::Built::Refused)
             province_image_dirty = true;
-        else if (const char* why = viewer::province_refusal(state, id, x, y))
+        else if (const char* why = viewer::province_refusal(state, id, x, y)) {
             show_refusal(ui::tr(why));
+            if (dragging && (id == 36 || id == 37 || id == 42)) mark_gap(x, y, true);
+        }
         return built != province::Built::Refused;
     };
     // A click on the province map with the selected command.
@@ -2572,7 +2610,7 @@ int main(int argc, char** argv) {
                     province_drag_x += ddx > 0 ? 1 : -1;
                 else
                     province_drag_y += ddy > 0 ? 1 : -1;
-                province_place(id, province_drag_x, province_drag_y);
+                province_place(id, province_drag_x, province_drag_y, true);
             }
             return;
         }
@@ -3967,6 +4005,15 @@ int main(int argc, char** argv) {
                     toast_game_frames = kStickyToastFrames;
                     toast_news = true;  // or the month's losses, due in this same frame at a year's turn, replace it
                 }
+                // The first tents to fold: what to do about it, unless the tutorial has a page for it. Before the next
+                // month's line, which would otherwise always be waiting when this one's has gone.
+                if (tents_folded && !poor_land_told && !tutorial_running() && !toast_live() &&
+                    screenshot_path.empty() && (screen == Screen::City || screen == Screen::Province)) {
+                    poor_land_told = true;
+                    show_toast(ui::tr(viewer::poor_land_text()), 8000);
+                    toast_game_frames = kStickyToastFrames;
+                    toast_news = true;
+                }
                 if (losses_due && tell_losses(screen == Screen::City || screen == Screen::Province)) losses_due = false;  // a month's account, at its end
                 if (cap_due && !toast_live() && screenshot_path.empty() &&
                     (screen == Screen::City || screen == Screen::Province)) {
@@ -4018,8 +4065,10 @@ int main(int argc, char** argv) {
                          !pointer.left_held && !touch_building) {
                     const viewer::TutorialAdvice advice = viewer::tutorial_advice_due(
                         tutorial_census, model::global_word(state, systems::economy::kFunds),
-                        viewer::tutorial_reserve(settings.tutorial_step, tutorial_census), loss_years, tutorial_advised);
+                        viewer::tutorial_reserve(settings.tutorial_step, tutorial_census), loss_years, tutorial_advised,
+                        tents_folded && !poor_land_told);
                     if (advice != viewer::TutorialAdvice::None) {
+                        if (advice == viewer::TutorialAdvice::PoorLand) poor_land_told = true;
                         open_advice_page(advice);
                     } else if (viewer::tutorial_step(settings.tutorial_step).goal == viewer::TutorialGoal::Promotion &&
                                viewer::tutorial_promotion_due(state)) {
@@ -4340,7 +4389,10 @@ int main(int argc, char** argv) {
                     const std::string cost = std::to_string(systems::economy::construction_cost(tool, forum_grade));
                     if (have_font) ui::draw_game_text(frame, kLogicalW, kLogicalH, sx, sy + 2, cost.c_str(), 1, game_font);
                     // Gaius's own: the Forum type or goods chosen, under the footprint (above it near the bar).
-                    const std::string chosen = viewer::chosen_type_label(tool, forum_grade, workshop_goods);
+                    std::string chosen = viewer::chosen_type_label(tool, forum_grade, workshop_goods);
+                    if (tool == systems::construction::CommandId::Workshop)
+                        chosen += viewer::made_suffix(viewer::workshops_made(state, workshop_goods),
+                                                      ui::tr(viewer::made_word()));
                     if (!chosen.empty()) {
                         const ui::GameFont* label_font = have_font ? &game_font : nullptr;
                         const int bw = line_box_width(chosen, label_font);
@@ -4375,6 +4427,30 @@ int main(int argc, char** argv) {
             if (save_mode && touch_undo && !drag_undo.empty() && (screen == Screen::City || screen == Screen::Province))
                 ui::render_strip({{ui::tr("Undo"), 950}}, -1, undo_strip, frame, kLogicalW, kLogicalH, page_metrics,
                                  font);
+            // Cells a drag passed over and left as a gap, framed in red until filled or a while has gone.
+            if (save_mode && (screen == Screen::City || screen == Screen::Province) && !gap_marks.empty()) {
+                const Uint32 now = SDL_GetTicks();
+                const auto gone = std::remove_if(gap_marks.begin(), gap_marks.end(), [&](const GapMark& g) {
+                    const uint8_t t = g.province
+                                          ? state.empire.cells[static_cast<size_t>(g.y) * systems::province::kMapW + g.x] & 0x7F
+                                          : state.city.tile[g.y][g.x];
+                    return now >= g.until || t != g.tile;
+                });
+                gap_marks.erase(gone, gap_marks.end());
+                const bool province = screen == Screen::Province;
+                const Camera& view = province ? pcam : cam;
+                const int px = province ? render::kProvincePx : city_cell_px;
+                const int size = static_cast<int>(px * view.zoom);
+                const int line = std::max(2, static_cast<int>(view.zoom) * 2);
+                for (const GapMark& g : gap_marks) {
+                    if (g.province != province) continue;
+                    viewer::draw_blocked_mark(frame, kLogicalW, kLogicalH, static_cast<int>((g.x * px - view.x) * view.zoom),
+                                              static_cast<int>((g.y * px - view.y) * view.zoom), size, line,
+                                              [&](int sx, int sy) {
+                                                  return province ? province_panel_contains(sx, sy) : toolbar.contains(sx, sy);
+                                              });
+                }
+            }
             // The tutorial: a gold frame on the button to press next and on the province cells the step points at, and
             // the step's goal on a line above the bar.
             const std::string tutorial_goal = save_mode ? tutorial_goal_text() : std::string();
@@ -4520,7 +4596,8 @@ int main(int argc, char** argv) {
             // A line of feedback for a moment ("Quicksaved"), and the reason time is stopped while the player is away.
             // On a touch screen the keyboard covers the name dialog, so the name as typed is shown at the top too.
             const bool naming_on_touch = save_mode && screen == Screen::NameEntry && has_touch;
-            if (save_mode && (naming_on_touch || focus_paused || toast_live())) {
+            // Not over a tutorial page's title; the line stands again once the page is read.
+            if (save_mode && (naming_on_touch || focus_paused || (toast_live() && screen != Screen::Tutorial))) {
                 const std::string line = naming_on_touch ? ui::trimmed_name(ui::name_text(name_entry)) + "_"
                                          : focus_paused  ? std::string(ui::tr("Paused"))
                                                          : toast_text;

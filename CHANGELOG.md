@@ -7,6 +7,10 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 ## [Unreleased]
 
 ### Added
+- With Workshop in hand, the label by the pointer says how many workshops of those goods the city already has ("Workshop - Wheat (1 made)"), before another is built.
+- The first tents to fold on poor land bring the remedy once: a tutorial page, or without the tutorial a line ("Poor land - add work, Forum or Baths").
+- A cell that a road, pipe, wall or plaza drag could not use is framed in red for a while, on the city and the province map, so the gap it leaves can be found.
+- The month's line of losses counts only the cause it names, with the others apart ("5 tents folded, 2 more (click)"), and a lost Forum is named first ("A Forum was lost (click)").
 - With a building in hand on the city map, a red frame marks each cell of its footprint that is in the way (water, rubble, a road or a building, the edge of the map). The original has no such mark.
 - With Workshop or Forum in hand on the city map, the goods or Forum type chosen is named under the cost ("Workshop - Wheat"), and building a second Workshop of the same goods says so: each of them then earns less.
 - **Barbarians in the city.** When barbarians or rioters pull down a building, a line says so once a raid, with a click to the place; without a Barracks it says to build one. The tutorial has a page for the first army sighted (a Barracks, the Cohort, clearing the rubble), and at its last step a line says when rubble or a smaller city is holding the ratings back.

@@ -27,6 +27,7 @@
 #include "systems/economy.hpp"
 #include "systems/month.hpp"
 #include "systems/province.hpp"
+#include "ui/strings.hpp"
 
 namespace gaius::viewer {
 
@@ -332,11 +333,24 @@ struct ProvinceWatch {
 struct LossTally {
     int count[4] = {};  // by SimState::Loss
     int x[4] = {}, y[4] = {};  // the last place of each
-    void add(systems::month::SimState::Loss loss, int cx, int cy) {
+    bool forum = false;        // a Forum was among them (tiles 0xE0-0xE7), and where
+    int forum_x = 0, forum_y = 0;
+    // `tile` is what stood there before it went.
+    void add(systems::month::SimState::Loss loss, int cx, int cy, uint8_t tile = 0) {
         const int i = static_cast<int>(loss);
         ++count[i];
         x[i] = cx;
         y[i] = cy;
+        if (tile >= 0xE0 && tile <= 0xE7) {
+            forum = true;
+            forum_x = cx;
+            forum_y = cy;
+        }
+    }
+    // Where a click on the month's line goes.
+    std::pair<int, int> place() const {
+        if (forum) return {forum_x, forum_y};
+        return {x[main_cause()], y[main_cause()]};
     }
     int total() const { return count[0] + count[1] + count[2] + count[3]; }
     // The cause most of them had (ties to the first in the order abandoned, unrest, neglect, fire).
@@ -422,6 +436,51 @@ struct WreckWatch {
     }
 };
 
+// The same without the reason, for a month in which other things went too.
+inline const char* loss_short_text(int cause, bool one) {
+    if (one) {
+        if (cause == 0) return "tent folded";
+        if (cause == 1) return "house fell";
+        if (cause == 2) return "building fell";
+        return "building burned";
+    }
+    if (cause == 0) return "tents folded";
+    if (cause == 1) return "houses fell";
+    if (cause == 2) return "buildings fell";
+    return "buildings burned";
+}
+inline const char* loss_more_text() {
+    return "more (click)";
+}
+// A lost Forum goes before the count: the houses round it lose its citizens and its land value.
+inline const char* loss_forum_text() {
+    return "A Forum was lost (click)";
+}
+// The month's whole line, in the catalog's language. The number is always that of the words after it.
+inline std::string loss_line(const LossTally& tally) {
+    if (tally.forum) return ui::tr(loss_forum_text());
+    const int cause = tally.main_cause(), n = tally.count[cause], rest = tally.total() - n;
+    if (rest == 0) return std::to_string(n) + " " + ui::tr(loss_text(cause, n == 1));
+    return std::to_string(n) + " " + ui::tr(loss_short_text(cause, n == 1)) + ", " + std::to_string(rest) + " " +
+           ui::tr(loss_more_text());
+}
+// Said once, after the first tents fold, when no tutorial page says it (systems/service.cpp: a tent folds on land
+// worth less than nothing; a Forum, Bath Houses, a Market and a Plaza raise it, and so does work for the idle).
+inline const char* poor_land_text() {
+    return "Poor land - add work, Forum or Baths";
+}
+
+// A cell a drag passed over and could not use leaves a gap, unless a road, pipe or wall already stands on it.
+// For the Plaza only a road without one is a gap: elsewhere it is not meant to go.
+inline bool leaves_gap(systems::construction::CommandId tool, uint8_t tile) {
+    using C = systems::construction::CommandId;
+    if (tool == C::Plaza) return tile >= 0x36 && tile <= 0x3B;
+    if (tool == C::Road) return !(tile >= 0x36 && tile <= 0x49);
+    if (tool == C::ReservoirPipe) return !(tile >= 0x42 && tile <= 0x49);
+    if (tool == C::Wall) return !(tile >= 0x92 && tile <= 0xA1);
+    return false;
+}
+
 // ---- Ratings the city's size holds back (administration::population_cap): Prosperity can't pass 2 for each 100
 // population units, Culture 2 for each 50. A player who built ten temples saw Culture stand still and never knew why.
 struct RatingCap {
@@ -473,10 +532,22 @@ inline std::string chosen_type_label(systems::construction::CommandId tool, int 
 
 // How many workshops make `goods` (table_8, DS:0x5816, the count actors::workshop_level reads) when there is more than
 // one, else 0: from two on, each of them produces a level less.
-inline int shared_goods_count(const model::CityState& state, int goods) {
+inline int workshops_made(const model::CityState& state, int goods) {
     if (goods < 0 || goods > 7 || static_cast<size_t>(goods) >= state.table_8.size()) return 0;
-    const int count = static_cast<int8_t>(state.table_8[static_cast<size_t>(goods)]);
+    return std::max(0, static_cast<int>(static_cast<int8_t>(state.table_8[static_cast<size_t>(goods)])));
+}
+inline int shared_goods_count(const model::CityState& state, int goods) {
+    const int count = workshops_made(state, goods);
     return count > 1 ? count : 0;
+}
+// Said by the pointer before another is built: " (2 made)" after "Workshop - Wheat"; empty when there is none. A
+// second of the same goods costs both a level. `word` is made_word(), translated.
+inline const char* made_word() {
+    return "made";
+}
+inline std::string made_suffix(int count, const std::string& word) {
+    if (count < 1) return {};
+    return " (" + std::to_string(count) + " " + word + ")";
 }
 // The line's translated words; shared_goods_line puts "Wheat x2 - " in front.
 inline const char* shared_goods_words() { return "workshops earn less"; }

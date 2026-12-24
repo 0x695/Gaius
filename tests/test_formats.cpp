@@ -4930,6 +4930,12 @@ void test_tutorial() {
         CHECK(viewer::tutorial_advice_due(census, 400, 500, 0, given) == TutorialAdvice::Barbarians);
         given[static_cast<size_t>(TutorialAdvice::Barbarians)] = true;
         CHECK(viewer::tutorial_advice_due(census, 400, 500, 0, given) == TutorialAdvice::PeopleTax);
+        // Tents folding for poor land: the remedy, once.
+        given[static_cast<size_t>(TutorialAdvice::PeopleTax)] = true;
+        CHECK(viewer::tutorial_advice_due(census, 1000, 500, 0, given) == TutorialAdvice::None);
+        CHECK(viewer::tutorial_advice_due(census, 1000, 500, 0, given, true) == TutorialAdvice::PoorLand);
+        given[static_cast<size_t>(TutorialAdvice::PoorLand)] = true;
+        CHECK(viewer::tutorial_advice_due(census, 1000, 500, 0, given, true) == TutorialAdvice::None);
         // At the promotion step the line above the goal says what a city that lost ground needs.
         const int last_goal = step_of(TutorialGoal::Promotion);
         census.rubble = 29;
@@ -4943,7 +4949,7 @@ void test_tutorial() {
             if (std::string(code) != "en")
                 ui::set_catalog(ui::parse_catalog(code, ui::embedded_language_file(std::string(code) + ".txt")));
             for (TutorialAdvice a : {TutorialAdvice::PeopleTax, TutorialAdvice::IndustryTax, TutorialAdvice::Losses,
-                                     TutorialAdvice::Workshops, TutorialAdvice::Barbarians}) {
+                                     TutorialAdvice::Workshops, TutorialAdvice::Barbarians, TutorialAdvice::PoorLand}) {
                 const ui::Page page = viewer::tutorial_advice_page(a, *st, 0, 0);
                 size_t widest = page.title.size();
                 for (const ui::PanelRow& row : page.rows)
@@ -8780,6 +8786,45 @@ static void test_guidance() {
                 CHECK(std::string("12 ") .append(gaius::ui::tr(viewer::loss_text(cause, one))).size() <= 38);
                 gaius::ui::set_catalog(gaius::ui::Catalog{"en", "English", {}});
             }
+    // The number is the main cause's own, and a Forum goes first.
+    tally.add(Loss::Abandoned, 3, 4);
+    CHECK(viewer::loss_line(tally) == "1 tent folded - poor land (click)");
+    tally.add(Loss::Fire, 1, 2);
+    CHECK(viewer::loss_line(tally) == "1 tent folded, 1 more (click)");
+    for (int i = 0; i < 4; ++i) tally.add(Loss::Abandoned, 5, 6);
+    CHECK(viewer::loss_line(tally) == "5 tents folded, 1 more (click)" && tally.place() == std::make_pair(5, 6));
+    tally.add(Loss::Neglect, 8, 9, 0xE3);
+    CHECK(tally.forum && viewer::loss_line(tally) == "A Forum was lost (click)" && tally.place() == std::make_pair(8, 9));
+    for (int cause = 0; cause < 4; ++cause)
+        for (const char* language : {"en", "de", "fr"}) {  // two-digit numbers, mixed
+            if (std::string(language) != "en")
+                gaius::ui::set_catalog(gaius::ui::parse_catalog(language, gaius::ui::embedded_language_file(std::string(language) + ".txt")));
+            viewer::LossTally mixed;
+            mixed.count[cause] = 99;
+            mixed.count[(cause + 1) % 4] = 99;
+            CHECK(viewer::loss_line(mixed).size() <= 38);
+            mixed.count[(cause + 1) % 4] = 0;
+            CHECK(viewer::loss_line(mixed).size() <= 38);
+            mixed.forum = true;
+            CHECK(viewer::loss_line(mixed).size() <= 38);
+            CHECK(std::string(gaius::ui::tr(viewer::poor_land_text())).size() <= 38);
+            gaius::ui::set_catalog(gaius::ui::Catalog{"en", "English", {}});
+        }
+    // Goods already made are said by the pointer, before the next is built.
+    CHECK(viewer::made_suffix(0, "made").empty() && viewer::made_suffix(1, "made") == " (1 made)");
+    {
+        auto made = std::make_unique<gaius::model::CityState>(gaius::model::blank_state());
+        for (auto& row : made->city.tile) row.fill(0x1D);
+        CHECK(viewer::workshops_made(*made, 6) == 0);
+        CHECK(construction::place_workshop(*made, 6, 10, 10) && viewer::workshops_made(*made, 6) == 1 &&
+              viewer::workshops_made(*made, 2) == 0 && viewer::workshops_made(*made, 8) == 0);
+    }
+    // Which refused cells a drag leaves as a gap.
+    CHECK(viewer::leaves_gap(CommandId::Road, 0x1D) && viewer::leaves_gap(CommandId::Road, 0xC8) &&
+          viewer::leaves_gap(CommandId::Road, 0x01) && !viewer::leaves_gap(CommandId::Road, 0x36));
+    CHECK(viewer::leaves_gap(CommandId::Wall, 0xF4) && !viewer::leaves_gap(CommandId::Wall, 0x92));
+    CHECK(viewer::leaves_gap(CommandId::Plaza, 0x36) && !viewer::leaves_gap(CommandId::Plaza, 0x1D));
+    CHECK(!viewer::leaves_gap(CommandId::Housing, 0x01));
     // A tent on land worth less than nothing folds, and the month says so through the hook.
     {
         gaius::model::CityMap tents{};
