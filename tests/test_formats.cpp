@@ -8670,6 +8670,48 @@ static void test_guidance() {
     CHECK(watch.look(*st, false) == ProvinceEvent::TownLooted && watch.x == 5 && watch.y == 6);
     watch.reset();
     CHECK(watch.look(*st, false) == ProvinceEvent::None);
+    // A marching army is heard of once: its later damage only gives a newer place to click to.
+    for (int x = 25; x < 29; ++x) at(x, 25) = 0x36;
+    watch.look(*st, true);
+    army.raw[0x02] = static_cast<uint8_t>(25 * 16 % 256);
+    army.raw[0x03] = static_cast<uint8_t>(25 * 16 / 256);
+    army.raw[0x04] = static_cast<uint8_t>(25 * 16 % 256);
+    army.raw[0x05] = static_cast<uint8_t>(25 * 16 / 256);
+    CHECK(army.screen_x() == 25 * 16 && army.screen_y() == 25 * 16);
+    at(25, 25) = 0x1D;
+    CHECK(watch.look(*st, false) == ProvinceEvent::RoadCut && watch.x == 25);
+    at(26, 25) = 0x1D;
+    CHECK(watch.look(*st, false) == ProvinceEvent::RoadCutAgain && watch.x == 26 && watch.y == 25);
+    {
+        auto& second = st->objects[4];  // another army: its own line
+        second = army;
+        army.raw[0x06] = 0;
+        at(25, 25) = 0x36;
+        at(27, 25) = 0x1D;
+        second.raw[0x02] = static_cast<uint8_t>(27 * 16 % 256);
+        second.raw[0x03] = static_cast<uint8_t>(27 * 16 / 256);
+        CHECK(watch.look(*st, false) == ProvinceEvent::RoadCut && watch.x == 27);
+        second.raw[0x06] = 0;  // gone: the slot's next army is heard of again
+        watch.look(*st, false);
+        second.raw[0x06] = 1;
+        at(28, 25) = 0x1D;
+        CHECK(watch.look(*st, false) == ProvinceEvent::RoadCut);
+        second.raw[0x06] = 0;
+    }
+    for (int x = 25; x < 29; ++x) at(x, 25) = 0x1D;
+    army.raw[0x03] = army.raw[0x05] = 0;
+    // The price of a cell, as the build routine charges it and the pointer shows it: the ground's shift, none for a
+    // Fort, nothing for an order.
+    at(30, 5) = 0x1D;
+    at(31, 5) = 0x2D;
+    at(32, 5) = 0x25;
+    CHECK(viewer::province_price(*st, viewer::kProvinceHighway, 30, 5) == 50 &&
+          viewer::province_price(*st, viewer::kProvinceHighway, 31, 5) == 100 &&
+          viewer::province_price(*st, viewer::kProvinceHighway, 32, 5) == 200);
+    CHECK(viewer::province_price(*st, viewer::kProvinceFort, 32, 5) == 500);
+    CHECK(viewer::province_price(*st, 31, 30, 5) == 0 && viewer::province_price(*st, viewer::kProvinceRoad, -1, 5) == 0 &&
+          viewer::province_price(*st, viewer::kProvinceRoad, 40, 5) == 0);
+    at(31, 5) = at(32, 5) = 0x1D;
 
     const auto risk = [&](int tax, int levy) {
         set_global_word(*st, 0x6C04, tax);

@@ -119,6 +119,19 @@ inline int town_grade(uint8_t tile) {
     }
 }
 
+// What a province command costs on a cell: the table's price, doubled or quadrupled by the ground under it
+// (economy::province_cost_shift); 0 for the Cohort orders. The build routine charges it and 0x21316 writes it at the
+// pointer, the province map included (DS:0x6CAE = 1).
+inline int province_price(const model::CityState& state, int command, int x, int y) {
+    namespace province = systems::province;
+    namespace economy = systems::economy;
+    if (command < 0 || static_cast<size_t>(command) >= economy::kConstructionCost.size() || x < 0 || y < 0 ||
+        x >= province::kMapW || y >= province::kMapW)
+        return 0;
+    const uint8_t t = state.empire.cells[static_cast<size_t>(y) * province::kMapW + x] & 0x7F;
+    return economy::kConstructionCost[static_cast<size_t>(command)] << economy::province_cost_shift(command, t);
+}
+
 // The same for a province command. A road or the Highway is dragged from the junction, a town, a fort or to the city,
 // so those cells refuse it as a matter of course and say nothing -- but for the Highway on a town, which is not where
 // it has to go (a player led it there and waited years for the rating).
@@ -265,6 +278,7 @@ enum class ProvinceEvent {
     HighwayBroken,  // the link is gone without an army (wear, or the player's own clearing)
     TownBroken,
     RoadWorn,
+    RoadCutAgain,   // more road gone to an army already heard of: no new line, only a newer place to click to
 };
 inline const char* province_event_text(ProvinceEvent e) {
     switch (e) {
@@ -277,6 +291,7 @@ inline const char* province_event_text(ProvinceEvent e) {
         case ProvinceEvent::HighwayBroken: return "The Highway is broken (click)";
         case ProvinceEvent::TownBroken: return "A town's road is broken (click)";
         case ProvinceEvent::RoadWorn: return "A province road wore away (click)";
+        case ProvinceEvent::RoadCutAgain:
         case ProvinceEvent::None: break;
     }
     return "";
@@ -287,8 +302,15 @@ struct ProvinceWatch {
     bool highway = false;
     int towns = 0;
     int x = 0, y = 0;  // where the last event happened
+    // The armies (actor slots) whose damage has been said: one line an army, not one for each piece of road it tramples
+    // (a player saw it for years, 2026-12-22). Forgotten once the slot holds no army.
+    std::vector<bool> told;
 
-    void reset() { cells.clear(); }  // another city or province: the next look only takes it down
+    // Another city or province: the next look only takes it down.
+    void reset() {
+        cells.clear();
+        told.clear();
+    }
 
     // Called after every simulation step and once a drawn frame (`by_player`: what changed there, the player did).
     // Only a changed map costs more than a comparison.
@@ -299,7 +321,11 @@ struct ProvinceWatch {
         if (now.size() < static_cast<size_t>(W) * W) return ProvinceEvent::None;
         const bool first = cells.size() != now.size();
         if (first) cells.assign(now.size(), 0);
+        told.resize(state.objects.size(), false);
+        for (size_t i = 0; i < state.objects.size(); ++i)
+            if (!is_army(state.objects[i])) told[i] = false;
         bool changed = first, wrecked = false, army_wrecked = false, looted = false;
+        int wrecker = -1;
         for (size_t i = 0; i < now.size(); ++i) {
             const uint8_t was = cells[i], is = now[i] & 0x7F;
             if (was == is) continue;
@@ -311,10 +337,13 @@ struct ProvinceWatch {
                              was == 0x7B || was == 0x7C;
             if (way && is == 0x1D) {
                 wrecked = true;
-                if (!by_player && army_near(state, cx, cy)) army_wrecked = true;
+                if (const int a = by_player ? -1 : army_beside(state, cx, cy); a >= 0) {
+                    army_wrecked = true;
+                    wrecker = a;
+                }
                 x = cx, y = cy;
             } else if (!by_player && !wrecked && town_grade(was) > town_grade(is) && town_grade(is) != 0 &&
-                       army_near(state, cx, cy)) {
+                       army_beside(state, cx, cy) >= 0) {
                 looted = true;  // develop_towns shrinks an unlinked town too: only beside an army is it a pillage
                 x = cx, y = cy;
             }
@@ -331,23 +360,30 @@ struct ProvinceWatch {
                     province::connected(state.empire, cx, cy, province::kTownRoads))
                     ++towns;
         if (first) return ProvinceEvent::None;
+        const bool said = wrecker >= 0 && told[static_cast<size_t>(wrecker)];
+        if (wrecker >= 0) told[static_cast<size_t>(wrecker)] = true;
         if (had_highway && !highway) return army_wrecked ? ProvinceEvent::HighwayCut : ProvinceEvent::HighwayBroken;
         if (towns < had_towns) return army_wrecked ? ProvinceEvent::TownCut : ProvinceEvent::TownBroken;
         if (highway && !had_highway) return ProvinceEvent::HighwayLinked;
         if (towns > had_towns) return ProvinceEvent::TownLinked;
-        if (wrecked && army_wrecked) return ProvinceEvent::RoadCut;
+        if (wrecked && army_wrecked) return said ? ProvinceEvent::RoadCutAgain : ProvinceEvent::RoadCut;
         if (looted) return ProvinceEvent::TownLooted;
         if (wrecked && !by_player) return ProvinceEvent::RoadWorn;
         return ProvinceEvent::None;
     }
 
-    static bool army_near(const model::CityState& state, int cx, int cy) {
-        for (const model::Actor& a : state.objects) {
-            if (a.active() == 0 || a.type() < systems::province::kArmyType || a.type() > systems::province::kSeaArmyType)
-                continue;
-            if (std::abs((a.screen_x() >> 4) - cx) <= 1 && std::abs((a.screen_y() >> 4) - cy) <= 1) return true;
+    static bool is_army(const model::Actor& a) {
+        return a.active() != 0 && a.type() >= systems::province::kArmyType && a.type() <= systems::province::kSeaArmyType;
+    }
+    // The slot of an army in the cell or next to it; -1 for none.
+    static int army_beside(const model::CityState& state, int cx, int cy) {
+        for (size_t i = 0; i < state.objects.size(); ++i) {
+            const model::Actor& a = state.objects[i];
+            if (!is_army(a)) continue;
+            if (std::abs((a.screen_x() >> 4) - cx) <= 1 && std::abs((a.screen_y() >> 4) - cy) <= 1)
+                return static_cast<int>(i);
         }
-        return false;
+        return -1;
     }
 };
 

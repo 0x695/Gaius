@@ -836,8 +836,11 @@ int main(int argc, char** argv) {
     bool toast_place = false;  // a click on it goes to the province cell (toast_x, toast_y)
     bool toast_city = false;   // ... or, with toast_place, to the city's cell
     bool toast_news = false;   // news, which a refusal does not replace
+    bool toast_road_cut = false;  // the line about a cut road: an army's later damage moves its place
     int toast_game_frames = 0;  // a sticky toast: the game frames it stays for, whatever the clock says
     constexpr int kStickyToastFrames = 120;  // 8 s at the original's pace
+    bool toasts_held = false;         // a full-screen page is up: the line waits, its time not running
+    Uint32 toast_clock = 0;           // the last frame's time, to hold it by
     bool autosave_toast_due = false;  // an autosave written under a page: said once back on the map
     int toast_x = 0, toast_y = 0;
     ui::Rect toast_box{};      // where it was last drawn
@@ -846,6 +849,7 @@ int main(int argc, char** argv) {
         toast_until = SDL_GetTicks() + ms;
         toast_place = false;
         toast_news = false;
+        toast_road_cut = false;
         toast_game_frames = 0;
     };
     // The same for something that happened on the province map: a click on the line goes there.
@@ -874,13 +878,22 @@ int main(int argc, char** argv) {
     const auto watch_province = [&](bool by_player) {
         const viewer::ProvinceEvent event = province_watch.look(state, by_player);
         if (event == viewer::ProvinceEvent::None || !screenshot_path.empty()) return;
+        if (event == viewer::ProvinceEvent::RoadCutAgain) {
+            if (toast_road_cut) {
+                toast_x = province_watch.x;
+                toast_y = province_watch.y;
+            }
+            return;
+        }
         const char* text = ui::tr(viewer::province_event_text(event));
         if (event == viewer::ProvinceEvent::HighwayLinked || event == viewer::ProvinceEvent::TownLinked) {
             show_toast(text, 5000);
             toast_news = true;
         }
-        else
+        else {
             show_place_toast(text, province_watch.x, province_watch.y, 8000);
+            toast_road_cut = event == viewer::ProvinceEvent::RoadCut;
+        }
         std::printf("province: %s (%d,%d)\n", viewer::province_event_text(event), province_watch.x, province_watch.y);
     };
     // Barbarians or rioters wrecking the city (guidance.hpp).
@@ -985,7 +998,7 @@ int main(int argc, char** argv) {
     // not every frame runs a step, but every frame draws and counts the message.
     auto advance_step = [&]() {
         const int month_before = sim.month;
-        if (toast_game_frames > 0) --toast_game_frames;
+        if (toast_game_frames > 0 && !toasts_held) --toast_game_frames;
         if (!systems::month::run_frame(state, sim)) return false;
         watch_province(false);
         watch_wrecks();
@@ -1889,8 +1902,7 @@ int main(int argc, char** argv) {
             show_refusal(ui::tr("Ten Cohorts is the most a province has"));
             return false;
         }
-        const uint8_t tile = state.empire.cells[static_cast<size_t>(y) * province::kMapW + x] & 0x7F;
-        const int cost = economy::kConstructionCost[static_cast<size_t>(id)] << economy::province_cost_shift(id, tile);
+        const int cost = viewer::province_price(state, id, x, y);
         if (!economy::can_afford(state, cost)) {
             funds_refusal(cost);
             // A road, wall or Highway piece already there is no gap.
@@ -2138,6 +2150,7 @@ int main(int argc, char** argv) {
         };
         // The button showing the current command, or -1 (the Cohort's Halt has none).
         const auto province_selected_button = [&]() {
+            if (!province_armed) return -1;  // the frame goes with the command: none in hand, none framed
             const int id = kProvinceCommands[province_command].id;
             for (int i = 0; i < province_toolbar.count(); ++i)
                 if (province_toolbar.entry(i).kind == ui::BarKind::Province && province_toolbar.entry(i).province == id)
@@ -2862,7 +2875,8 @@ int main(int argc, char** argv) {
                 pcam.y = (toast_y - 5) * render::kProvincePx;
                 pcam.clamp();
                 province_view_from_save = false;  // the save's scroll is not put back over it
-                tool_armed = province_armed = false;
+                highway_was_in_hand = true;       // nor the junction's view, the Highway still in hand
+                tool_armed = false;               // the province command stays: the news is often a gap to mend
                 order_cohort = patrol_x = patrol_y = -1;
                 province_image_dirty = true;
                 toast_until = 0;
@@ -4011,6 +4025,17 @@ int main(int argc, char** argv) {
                 }
                 if (now - last_step_ms >= step_ms()) last_step_ms = now;  // behind: drop the backlog
             }
+            {
+                // Never over a full-screen page (the yearly news's picture, the Forum, a battle, a promotion): the line
+                // waits, its time standing still, until the page is left.
+                toasts_held = screen == Screen::News || screen == Screen::Notice || screen == Screen::Forum ||
+                              screen == Screen::ForumHall || screen == Screen::Promotion || screen == Screen::Battle ||
+                              screen == Screen::Ending || screen == Screen::Arrival || screen == Screen::EmpireMap ||
+                              screen == Screen::Maps;
+                const Uint32 now_ms = SDL_GetTicks();
+                if (toasts_held && toast_live() && toast_until > toast_clock) toast_until += now_ms - toast_clock;
+                toast_clock = now_ms;
+            }
             if (autosave_toast_due && (screen == Screen::City || screen == Screen::Province) && !toast_live()) {
                 autosave_toast_due = false;
                 show_toast(ui::tr("Autosaved (find it under Load)"), 4000);
@@ -4111,6 +4136,18 @@ int main(int argc, char** argv) {
                 save_mode ? std::string(ui::tr("Funds")) + " " + std::to_string(model::global_word(state, systems::economy::kFunds)) + " Dn"
                           : std::string();
             const ui::GameFont* font = have_font ? &game_font : nullptr;
+            // A building command in hand over the province map: the frame and the price of the cell are drawn there.
+            const bool province_pricing = [&]() {
+                if (!save_mode || screen != Screen::Province || !province_armed || pointer_lx < 0) return false;
+                const int id = kProvinceCommands[province_command].id;
+                if (id >= 30 && id <= 33) return false;  // the Cohort orders cost nothing and have their own pointers
+                if (pointer_ly >= static_cast<int>(pcam.visible_h) || province_panel_contains(pointer_lx, pointer_ly))
+                    return false;
+                if (message_visible() && message_box().contains(pointer_lx, pointer_ly)) return false;
+                return !(province_orig() && have_interface_art && !message_visible() && sim.year_banner <= 0 &&
+                         pointer_lx < viewer::kProvinceMinimapPx && pointer_ly < viewer::kProvinceMinimapPx &&
+                         !junction_under_minimap());
+            }();
             const bool start_art = original_start() && name_save_slot < 0 && !name_return_to_forum &&
                                    (screen == Screen::Start || screen == Screen::NameEntry);
             if (start_art) {
@@ -4254,6 +4291,26 @@ int main(int argc, char** argv) {
                 } else {
                     render_empire_frame(state.empire, pcam, frame);
                 }
+                // 0x21316: the price of the command in hand, doubled or quadrupled by the ground, written at the cell
+                // over the dashed frame -- in the province as in the city (DS:0x6CAE = 1). Under the bar and the
+                // minimap, which are drawn after it.
+                if (province_pricing) {
+                    const int cell_x = static_cast<int>(pcam.x + pointer_lx / pcam.zoom) / render::kProvincePx;
+                    const int cell_y = static_cast<int>(pcam.y + pointer_ly / pcam.zoom) / render::kProvincePx;
+                    const int sx = static_cast<int>((cell_x * render::kProvincePx - pcam.x) * pcam.zoom);
+                    const int sy = static_cast<int>((cell_y * render::kProvincePx - pcam.y) * pcam.zoom);
+                    const int size = static_cast<int>(render::kProvincePx * pcam.zoom);
+                    const int floor_h = static_cast<int>(pcam.visible_h);
+                    if (have_icons && have_province_sprites && toolbar_icons.frames.size() > 1)
+                        viewer::draw_ghost_frame(frame, kLogicalW, floor_h, toolbar_icons.frames[1],
+                                                 province_sprites.palette, sx, sy, pcam.zoom);
+                    else
+                        viewer::draw_dashed_frame(frame, kLogicalW, floor_h, sx, sy, size, size);
+                    const int price = viewer::province_price(state, kProvinceCommands[province_command].id, cell_x, cell_y);
+                    if (have_font && price > 0)
+                        ui::draw_game_text(frame, kLogicalW, floor_h, sx, sy + 2, std::to_string(price).c_str(), 1,
+                                           game_font);
+                }
                 if (province_orig()) {
                     // The original's minimap (0x21F86), bar and, with the pointer on a button, its name on the plaque
                     // -- all three confirmed by DOSBox captures (dispatch findings section 55).
@@ -4272,7 +4329,7 @@ int main(int argc, char** argv) {
                         viewer::draw_title_plaque(frame, kLogicalW, kLogicalH, interface_art, ui::kPlaqueNames[0]);
                 } else {
                     const std::string label = province_label();
-                    ui::render_bar(province_buttons, province_command, province_bar, frame, kLogicalW, kLogicalH,
+                    ui::render_bar(province_buttons, province_armed ? province_command : -1, province_bar, frame, kLogicalW, kLogicalH,
                                    page_metrics, font, label.c_str());
                     ui::render_strip(screen_tabs, 1, strip, frame, kLogicalW, kLogicalH, page_metrics, font);
                 }
@@ -4382,6 +4439,8 @@ int main(int argc, char** argv) {
                     // What the original draws at the pointer (overlays.hpp, findings section 49): the dashed frame for a
                     // command with no preview tile, else that tile's picture, and the cost at the cell.
                     const auto tool = kBuildTools[tool_index];
+                    // All of it ends where the map does: nothing is drawn over the bar.
+                    const int floor_h = static_cast<int>(cam.visible_h);
                     const int cell_x = touch_preview ? touch_preview_x
                                                      : static_cast<int>(cam.x + pointer_lx / cam.zoom) / city_cell_px;
                     const int cell_y = touch_preview ? touch_preview_y
@@ -4398,10 +4457,10 @@ int main(int argc, char** argv) {
                         if (index < sheet.frames.size()) picture = &sheet.frames[index];
                     }
                     if (picture)
-                        viewer::draw_ghost_frame(frame, kLogicalW, kLogicalH, *picture, sprites.palette, sx,
+                        viewer::draw_ghost_frame(frame, kLogicalW, floor_h, *picture, sprites.palette, sx,
                                                  std::max(0, sy - static_cast<int>(seed.rise * cam.zoom)), cam.zoom);
                     else if (seed.tile == 0)
-                        viewer::draw_dashed_frame(frame, kLogicalW, kLogicalH, sx, sy, static_cast<int>(city_cell_px * cam.zoom),
+                        viewer::draw_dashed_frame(frame, kLogicalW, floor_h, sx, sy, static_cast<int>(city_cell_px * cam.zoom),
                                                   static_cast<int>(city_cell_px * cam.zoom));
                     // Gaius's own (guidance.hpp): which cells of the footprint are in the way. A cell past the edge of
                     // the map is off the screen, so it shows as a red line along that edge instead.
@@ -4413,22 +4472,22 @@ int main(int argc, char** argv) {
                         int mx = static_cast<int>((in_x * city_cell_px - cam.x) * cam.zoom);
                         int my = static_cast<int>((in_y * city_cell_px - cam.y) * cam.zoom);
                         if (in_x == bx && in_y == by) {
-                            viewer::draw_blocked_mark(frame, kLogicalW, kLogicalH, mx, my, size, line, on_bar);
+                            viewer::draw_blocked_mark(frame, kLogicalW, floor_h, mx, my, size, line, on_bar);
                             continue;
                         }
-                        // A filled strip, two lines thick, on the outer side of the map's last cell.
-                        const int thick = 2 * line;
+                        // A filled strip, four lines thick, on the outer side of the map's last cell.
+                        const int thick = 4 * line;
                         const int sw = bx != in_x ? thick : size, sh = by != in_y ? thick : size;
                         if (bx > in_x) mx += size - thick;
                         if (by > in_y) my += size - thick;
                         for (int oy = 0; oy < sh; oy += line)
                             for (int ox = 0; ox < sw; ox += line)
-                                viewer::draw_blocked_mark(frame, kLogicalW, kLogicalH, mx + ox, my + oy, line, line,
+                                viewer::draw_blocked_mark(frame, kLogicalW, floor_h, mx + ox, my + oy, line, line,
                                                           on_bar);
                     }
                     // 0x2141D: the cost, 1 to 3 digits, at the cell's left two rows down (not for a Fort at the far right).
                     const std::string cost = std::to_string(systems::economy::construction_cost(tool, forum_grade));
-                    if (have_font) ui::draw_game_text(frame, kLogicalW, kLogicalH, sx, sy + 2, cost.c_str(), 1, game_font);
+                    if (have_font) ui::draw_game_text(frame, kLogicalW, floor_h, sx, sy + 2, cost.c_str(), 1, game_font);
                     // Gaius's own: the Forum type or goods chosen, under the footprint (above it near the bar).
                     std::string chosen = viewer::chosen_type_label(tool, forum_grade, workshop_goods);
                     if (tool == systems::construction::CommandId::Workshop)
@@ -4639,7 +4698,7 @@ int main(int argc, char** argv) {
             // On a touch screen the keyboard covers the name dialog, so the name as typed is shown at the top too.
             const bool naming_on_touch = save_mode && screen == Screen::NameEntry && has_touch;
             // Not over a tutorial page's title; the line stands again once the page is read.
-            if (save_mode && (naming_on_touch || focus_paused || (toast_live() && screen != Screen::Tutorial))) {
+            if (save_mode && (naming_on_touch || focus_paused || (toast_live() && !toasts_held && screen != Screen::Tutorial))) {
                 const std::string line = naming_on_touch ? ui::trimmed_name(ui::name_text(name_entry)) + "_"
                                          : focus_paused  ? std::string(ui::tr("Paused"))
                                                          : toast_text;
@@ -4657,8 +4716,9 @@ int main(int argc, char** argv) {
             // drawn into the picture over everything, and the system's goes while it is there; with a command chosen the
             // cost ghost takes its place on the map (where the captures show no arrow).
             const bool original_cursor = settings.cursor == ui::CursorStyle::Original && have_icons && have_sprites;
-            const bool ghost_cursor = save_mode && have_sprites && screen == Screen::City && tool_armed && pointer_lx >= 0 &&
-                                      !toolbar.contains(pointer_lx, pointer_ly);
+            const bool ghost_cursor = province_pricing || (save_mode && have_sprites && screen == Screen::City &&
+                                                          tool_armed && pointer_lx >= 0 &&
+                                                          !toolbar.contains(pointer_lx, pointer_ly));
             const bool hide_system_cursor = pointer_lx >= 0 && (original_cursor || ghost_cursor);
             if (hide_system_cursor != system_cursor_hidden) {
                 SDL_ShowCursor(hide_system_cursor ? SDL_DISABLE : SDL_ENABLE);
@@ -4677,9 +4737,9 @@ int main(int argc, char** argv) {
                         for (int k = 0; k < 3; ++k) d[k] = static_cast<uint8_t>((p[k] * p[3] + d[k] * (255 - p[3])) / 255);
                     }
             }
-            if (save_mode && original_cursor && pointer_lx >= 0 && (screenshot_path.empty() || test_hover_x >= 0) &&
-                !toolbar_icons.frames.empty() && !toolbar_icons.frames[0].pixels.empty() &&
-                !(screen == Screen::City && tool_armed && !toolbar.contains(pointer_lx, pointer_ly))) {
+            if (save_mode && original_cursor && !province_pricing && pointer_lx >= 0 &&
+                (screenshot_path.empty() || test_hover_x >= 0) && !toolbar_icons.frames.empty() &&
+                !toolbar_icons.frames[0].pixels.empty() && !(screen == Screen::City && tool_armed && !toolbar.contains(pointer_lx, pointer_ly))) {
                 // On the province map in scroll mode the routine draws the dashed frame, or 0x2E / 0x2F while a
                 // Cohort order waits for its Cohort / its destination (overlays.hpp, findings section 52), at the
                 // pointer as it draws the arrow.

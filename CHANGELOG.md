@@ -57,6 +57,11 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 - W, A, S and D no longer scroll the map (S is the original's key for the Tribune); the arrow keys, the mouse at the edge and a middle-drag do.
 
 ### Fixed
+- On the province map, a building command in hand shows the dashed frame and the price of the cell under the pointer, doubled or quadrupled by rough ground, as the original does.
+- A line about a cut road is said once for each army, not once for every piece of road it tramples; a click goes to the latest damage.
+- The frame on the province bar goes when the command is put away, and clicking news from the province keeps the command in hand.
+- The building preview and the red marks end where the map does, not over the control bar, and the mark along the edge of the map is thicker.
+- A line at the foot of the screen ("Autosaved") waits while a full-screen page is up (the yearly news, the Forum, a battle, a promotion) instead of covering it.
 - The tutorial's goals and goal line count the people as the Treasurer does (the count the game makes once a month), not the houses as they stand that moment; the two could differ by hundreds where houses rise and fall every other month.
 - The new year's plaque shows on the province map too, as in the original: the province's minimap was already leaving room for it, for no visible reason.
 - F2 and F3 leave the Forum, the maps and the map of the Empire for the province or the city, as in the original.
