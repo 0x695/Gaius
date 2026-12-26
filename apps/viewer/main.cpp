@@ -3506,7 +3506,7 @@ int main(int argc, char** argv) {
                 window.physical_size(&pw, &ph);
                 if (event.type == SDL_FINGERDOWN || event.type == SDL_FINGERMOTION || event.type == SDL_FINGERUP) {
                     const float fx = event.tfinger.x * pw, fy = event.tfinger.y * ph;
-                    if (event.type == SDL_FINGERDOWN) long_press.down(fx, fy, SDL_GetTicks());
+                    if (event.type == SDL_FINGERDOWN) long_press.down(fx, fy, event.tfinger.timestamp);
                     if (event.type == SDL_FINGERMOTION && long_press.fingers == 1) long_press.move(fx, fy, 0.015f * pw);
                     if (event.type == SDL_FINGERUP) long_press.up();
                 }
@@ -4005,7 +4005,9 @@ int main(int argc, char** argv) {
             }
 
             // A finger held still long enough.
-            if (long_press.poll(SDL_GetTicks()) && has_touch &&
+            // A lift still waiting in the queue (a slow frame) is a tap, not a hold.
+            SDL_PumpEvents();
+            if (!SDL_HasEvent(SDL_FINGERUP) && long_press.poll(SDL_GetTicks()) && has_touch &&
                 held_finger(static_cast<int>(long_press.x), static_cast<int>(long_press.y)))
                 long_swallow = true;
 
