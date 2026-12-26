@@ -160,7 +160,7 @@ inline const char* province_refusal(const model::CityState& state, int command, 
         if (command == kProvinceHighway) return "That is a town, not your city";
         return nullptr;
     }
-    if (t < 0x1D || (t >= 0x51 && t <= 0x58)) return "Water is in the way";
+    if (t < 0x1D || (t >= 0x4E && t <= 0x58)) return "Water is in the way";
     if (town || city || junction || t >= 0x36) return "Something is in the way";
     return "It cannot be built there";
 }

@@ -87,6 +87,7 @@
 #include "ui/game_font.hpp"
 #include "ui/metrics.hpp"
 #include "ui/toolbar.hpp"
+#include "ui/touch_hud.hpp"
 
 namespace fs = std::filesystem;
 using namespace gaius::formats;
@@ -3361,6 +3362,100 @@ void test_touch_scale_and_slots() {
     CHECK(finger.hit_test(icon.x + icon.w + 6, icon.y + 4) == 3);            // the next slot starts 4 px before its icon
     CHECK(finger.hit_test(finger.button(0).x - 3, finger.button(0).y + 2) == 0);
     CHECK(finger.hit_test(2, finger.panel().y + 2) == -1);                   // left of the first slot
+}
+
+void test_touch_hud() {
+    std::printf("test_touch_hud (the touch buttons beside the picture, a held finger, finger slack)\n");
+    using namespace gaius::ui;
+    // Sizes: about 9 mm, whole steps of the 32 px picture.
+    CHECK(hud_button_px(2400, 1080) == 160 && hud_button_px(1600, 720) == 96 && hud_button_px(640, 400) == 64);
+
+    HudState all;
+    all.map = all.back = all.armed = all.undo = true;
+    const auto apart = [](const HudLayout& l, int w, int h) {
+        for (size_t i = 0; i < l.items.size(); ++i) {
+            const Rect a = l.items[i].r;
+            if (a.x < 0 || a.y < 0 || a.x + a.w > w || a.y + a.h > h) return false;
+            for (size_t j = i + 1; j < l.items.size(); ++j) {
+                const Rect b = l.items[j].r;
+                if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) return false;
+            }
+        }
+        return true;
+    };
+    // 2400 x 1080 and 1600 x 720: bars both sides, nothing over the picture (1728 and 1152 wide).
+    for (const auto& [w, h, pic] : {std::array<int, 3>{2400, 1080, 1728}, std::array<int, 3>{1600, 720, 1152}}) {
+        const HudLayout l = hud_layout(w, h, all);
+        CHECK(!l.overlay && l.margin_left == 0 && l.margin_right == 0 && l.items.size() == 6 && apart(l, w, h));
+        for (const HudItem& i : l.items) CHECK(i.r.x + i.r.w <= (w - pic) / 2 || i.r.x >= (w + pic) / 2);
+        for (size_t k = 0; k < l.items.size(); ++k) {
+            const Rect r = l.items[k].r;
+            CHECK(hud_hit(l, r.x + r.w / 2, r.y + r.h / 2) == static_cast<int>(k));
+        }
+        CHECK(hud_hit(l, w / 2, h / 2) == -1);
+    }
+    // 16:9: room on one side only once the picture moves over.
+    const HudLayout one = hud_layout(1920, 1080, all);
+    CHECK(!one.overlay && one.margin_right > 0 && one.margin_left == 0 && apart(one, 1920, 1080));
+    for (const HudItem& i : one.items) CHECK(i.r.x >= (1920 - one.margin_right - 1728) / 2 + 1728);
+    // 16:10: none; the column lies over the picture's right edge, between the corner and the bar.
+    const HudLayout over = hud_layout(1280, 800, all);
+    CHECK(over.overlay && over.margin_right == 0 && apart(over, 1280, 800));
+    for (const HudItem& i : over.items) CHECK(i.r.y >= 34 * 4 && i.r.y + i.r.h <= 174 * 4 && i.r.x + i.r.w <= 1280);
+    // Only what the screen offers.
+    HudState page;
+    page.back = true;
+    const HudLayout p = hud_layout(2400, 1080, page);
+    CHECK(p.items.size() == 1 && p.items[0].id == HudButton::Back);
+    CHECK(hud_layout(2400, 1080, HudState{}).items.empty());
+    // Back keeps its place as other buttons come and go.
+    const HudLayout full = hud_layout(2400, 1080, all);
+    for (const HudItem& i : full.items)
+        if (i.id == HudButton::Back) CHECK(i.r.x == p.items[0].r.x && i.r.y == p.items[0].r.y);
+    CHECK(hud_picture(HudButton::Speed, all, nullptr, false).size() == 32u * 32u * 3u);
+    CHECK(next_touch_speed(0) == 10 && next_touch_speed(50) == 70 && next_touch_speed(100) == 10);
+
+    LongPress lp;
+    lp.down(100, 100, 1000);
+    CHECK(!lp.poll(1000 + kLongPressMs - 1));
+    lp.move(105, 100, 20);
+    CHECK(lp.poll(1000 + kLongPressMs) && !lp.poll(1000 + 2 * kLongPressMs));  // once
+    lp.up();
+    lp.down(100, 100, 5000);
+    lp.move(160, 100, 20);
+    CHECK(!lp.poll(9000));  // a drag
+    lp.up();
+    lp.down(100, 100, 5000);
+    lp.down(300, 100, 5010);
+    lp.up();
+    CHECK(!lp.poll(9000) && lp.fingers == 1);  // two fingers, even after one lifts
+    lp.up();
+
+    CHECK(confirm_hit(Rect{32, 32, 16, 16}, 32, 32, 5) && confirm_hit(Rect{32, 32, 16, 16}, 52, 40, 5) &&
+          !confirm_hit(Rect{32, 32, 16, 16}, 53, 40, 5));
+    CHECK(snap_zoom(1.3) == 1.0 && snap_zoom(1.6) == 2.0 && snap_zoom(0.6) == 0.5 && snap_zoom(0.8) == 1.0 &&
+          snap_zoom(3.4) == 3.0);
+
+    // A finger beside an original button, or a page's, still gets it.
+    const std::vector<Button> two = {{2, 2, 0, 0, ButtonMode::Momentary}, {5, 2, 0, 0, ButtonMode::Momentary}};
+    int x = 28, y = 40;
+    snap_to_button(two, 8, x, y);
+    CHECK(button_at(two, x, y) == 0);
+    x = 64, y = 40;
+    snap_to_button(two, 8, x, y);
+    CHECK(x == 64 && button_at(two, x, y) == -1);
+    Page pg;
+    pg.title = "T";
+    pg.rows.push_back({"Speed", "50", 1, 2});
+    pg.buttons.push_back({"Back", 3});
+    Metrics m = metrics_for_scale(1);
+    const PanelLayout mouse = layout(pg, m, 320, 200);
+    m.touch = true;
+    const PanelLayout finger = layout(pg, m, 320, 200);
+    CHECK(finger.rows[0].h > mouse.rows[0].h && finger.up[0].w > mouse.up[0].w);
+    const Rect b = finger.buttons[0];
+    CHECK(hit_test(pg, finger, b.x + b.w + 4, b.y + 2) == -1 && hit_test_near(pg, finger, b.x + b.w + 4, b.y + 2, 8) == 3);
+    CHECK(hit_test_near(pg, finger, 160, 100, 8) == -1);
 }
 
 void test_pad_glyphs() {
@@ -9002,6 +9097,7 @@ int main() {
     test_ui_strings();
     test_settings_page_rows();
     test_touch_scale_and_slots();
+    test_touch_hud();
     test_pad_glyphs();
     test_safety_net_settings();
     test_save_slots();

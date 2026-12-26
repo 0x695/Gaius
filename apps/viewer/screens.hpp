@@ -440,13 +440,15 @@ inline ui::Page touch_hints_page() {
     page.rows.push_back({ui::tr("Tap - choose or press"), ""});
     page.rows.push_back({ui::tr("Tap the map - see it and its cost"), ""});
     page.rows.push_back({ui::tr("Tap it again - build"), ""});
-    page.rows.push_back({ui::tr("Drag one finger - scroll the map"), ""});
-    page.rows.push_back({ui::tr("With a road, wall or clearing tool"), ""});
-    page.rows.push_back({std::string("  ") + ui::tr("one finger lays it along the drag,"), ""});
-    page.rows.push_back({std::string("  ") + ui::tr("then the tool puts itself away"), ""});
-    page.rows.push_back({ui::tr("Two fingers - scroll, pinch to zoom"), ""});
-    page.rows.push_back({ui::tr("Tap with two fingers - back"), ""});
-    page.rows.push_back({ui::tr("Settings - speed, sound, save, load"), ""});
+    page.rows.push_back({ui::tr("Drag - scroll, or lay a road"), ""});
+    page.rows.push_back({ui::tr("Two fingers - scroll and zoom"), ""});
+    page.rows.push_back({ui::tr("Hold - help, or what is there"), ""});
+    page.rows.push_back({"", ""});
+    page.rows.push_back({ui::tr("The buttons beside the picture"), ""});
+    page.rows.push_back({std::string("  ") + ui::tr("Arrow - back. Cross - put away"), ""});
+    page.rows.push_back({std::string("  ") + ui::tr("Bars - pause. Arrows - speed"), ""});
+    page.rows.push_back({std::string("  ") + ui::tr("Lines - settings, save, load"), ""});
+    page.rows.push_back({std::string("  ") + ui::tr("Question mark - help"), ""});
     page.buttons.push_back({ui::tr("Continue"), kActionContinue});
     return page;
 }

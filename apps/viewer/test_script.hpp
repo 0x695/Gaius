@@ -13,6 +13,10 @@
 //   120 key NAME       a key down and up, NAME as SDL_GetKeyFromName reads it (F1, Return, Escape, H, Space ...)
 //   120 text STRING    typed text (SDL_TEXTINPUT, one event a character; the rest of the line, spaces included)
 //   120 shot PATH      the picture at the end of that frame, as a PNG
+//   120 fdown ID X Y    a finger down at a WINDOW pixel (ID 0, 1 ...); fmove ID X Y, fup ID X Y
+//   120 tap X Y         a finger down and up there
+//   120 sleep MS        the game waits that long (a long press)
+//   120 winshot PATH    the whole window at the end of that frame, touch buttons and side bars included
 //   120 quit           the game ends (the away save is written as on closing the window)
 
 #pragma once
@@ -32,9 +36,10 @@
 namespace gaius::viewer {
 
 struct ScriptStep {
-    enum Kind { Click, RClick, Down, Up, Move, Key, Text, Shot, Quit } kind = Click;
+    enum Kind { Click, RClick, Down, Up, Move, Key, Text, Shot, Quit, FDown, FMove, FUp, Tap, Sleep, WinShot } kind = Click;
     int frame = 0;
     int x = 0, y = 0;
+    int finger = 0;  // the finger steps
     std::string text;  // the key's name, the text, or the picture's path
 };
 
@@ -67,6 +72,18 @@ inline std::vector<ScriptStep> parse_test_script(std::istream& in) {
             st.kind = ScriptStep::Text;
             std::getline(ls, st.text);
             if (!st.text.empty() && st.text.front() == ' ') st.text.erase(0, 1);
+        } else if (word == "fdown" || word == "fmove" || word == "fup") {
+            st.kind = word == "fdown" ? ScriptStep::FDown : word == "fmove" ? ScriptStep::FMove : ScriptStep::FUp;
+            ok = static_cast<bool>(ls >> st.finger >> st.x >> st.y);
+        } else if (word == "tap") {
+            st.kind = ScriptStep::Tap;
+            ok = static_cast<bool>(ls >> st.x >> st.y);
+        } else if (word == "sleep") {
+            st.kind = ScriptStep::Sleep;
+            ok = static_cast<bool>(ls >> st.x);
+        } else if (word == "winshot") {
+            st.kind = ScriptStep::WinShot;
+            ok = static_cast<bool>(ls >> st.text);
         } else if (word == "quit") {
             st.kind = ScriptStep::Quit;
         } else {
@@ -91,9 +108,15 @@ inline std::vector<ScriptStep> read_test_script(const std::string& path) {
     return parse_test_script(in);
 }
 
+inline bool finger_step(const ScriptStep& st) {
+    return st.kind == ScriptStep::FDown || st.kind == ScriptStep::FMove || st.kind == ScriptStep::FUp ||
+           st.kind == ScriptStep::Tap;
+}
+
 // The SDL events of one step, at window point (wx, wy) of window `window_id`. A held left button (a `down` not yet
 // `up`) is remembered so that `move` drags, as a held mouse button does.
-inline std::vector<SDL_Event> script_events(const ScriptStep& st, int wx, int wy, Uint32 window_id) {
+inline std::vector<SDL_Event> script_events(const ScriptStep& st, int wx, int wy, Uint32 window_id, int window_w = 0,
+                                            int window_h = 0) {
     static bool left_held = false;
     std::vector<SDL_Event> out;
     const auto motion = [&] {
@@ -166,8 +189,29 @@ inline std::vector<SDL_Event> script_events(const ScriptStep& st, int wx, int wy
                 out.push_back(e);
             }
             break;
+        case ScriptStep::FDown:
+        case ScriptStep::FMove:
+        case ScriptStep::FUp:
+        case ScriptStep::Tap: {
+            if (window_w <= 0 || window_h <= 0) break;
+            const auto push = [&](Uint32 type) {
+                SDL_Event e{};
+                e.type = type;
+                e.tfinger.windowID = window_id;
+                e.tfinger.fingerId = st.finger;
+                e.tfinger.x = (st.x + 0.5f) / window_w;
+                e.tfinger.y = (st.y + 0.5f) / window_h;
+                out.push_back(e);
+            };
+            if (st.kind == ScriptStep::FDown || st.kind == ScriptStep::Tap) push(SDL_FINGERDOWN);
+            if (st.kind == ScriptStep::FMove) push(SDL_FINGERMOTION);
+            if (st.kind == ScriptStep::FUp || st.kind == ScriptStep::Tap) push(SDL_FINGERUP);
+            break;
+        }
         case ScriptStep::Shot:
         case ScriptStep::Quit:
+        case ScriptStep::Sleep:
+        case ScriptStep::WinShot:
             break;
     }
     return out;

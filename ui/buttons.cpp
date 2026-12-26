@@ -74,6 +74,23 @@ void draw_buttons(formats::IndexedImage& img, const formats::PL8Sheet& blocks, s
     }
 }
 
+void snap_to_button(const std::vector<Button>& buttons, int slop, int& x, int& y) {
+    if (x < 0 || y < 0 || button_at(buttons, x, y) >= 0) return;
+    int best_d = slop * slop + 1, bx = x, by = y;
+    for (const Button& b : buttons) {
+        const int l = b.cx * 16, t = b.cy * 16;
+        const int nx = x < l ? l : x > l + 15 ? l + 15 : x, ny = y < t ? t : y > t + 15 ? t + 15 : y;
+        const int d = (nx - x) * (nx - x) + (ny - y) * (ny - y);
+        if (d < best_d) {
+            best_d = d;
+            bx = nx;
+            by = ny;
+        }
+    }
+    x = bx;
+    y = by;
+}
+
 int button_at(const std::vector<Button>& buttons, int x, int y) {
     if (x < 0 || y < 0) return -1;
     for (size_t i = 0; i < buttons.size(); ++i)

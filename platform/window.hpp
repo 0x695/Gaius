@@ -27,6 +27,13 @@ enum class WindowMode {
     Fullscreen,
 };
 
+// A small picture drawn over the window itself, outside the logical framebuffer too: the touch buttons.
+struct Patch {
+    int x = 0, y = 0, w = 0, h = 0;  // where, in window pixels
+    int src = 0;                     // the square source's side
+    std::vector<uint8_t> rgb;        // src * src * 3
+};
+
 class Window {
 public:
     // logical_w/logical_h define the fixed coordinate space all drawing
@@ -60,6 +67,12 @@ public:
     // window size with letterboxing (preserves aspect ratio -- never
     // stretches/distorts, per the "resolution independence" requirement).
     void present_rgb24(const std::vector<uint8_t>& rgb);
+    // Window pixels the picture keeps clear of on the left and right (it is fitted and centred in what is left).
+    void set_margins(int left, int right);
+    // Drawn over every following frame until set again.
+    void set_patches(std::vector<Patch> patches) { patches_ = std::move(patches); }
+    // The next frame presented is also read back whole (RGB24, the window's size): --test-script's `winshot`.
+    void capture_next(std::vector<uint8_t>* out) { capture_ = out; }
 
     // Converts a physical window coordinate (e.g. from a mouse/touch
     // event) into logical framebuffer coordinates, accounting for the
@@ -79,6 +92,11 @@ private:
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
     SDL_Texture* texture_ = nullptr;
+    SDL_Texture* patch_texture_ = nullptr;
+    int patch_src_ = 0;
+    std::vector<Patch> patches_;
+    std::vector<uint8_t>* capture_ = nullptr;
+    int margin_left_ = 0, margin_right_ = 0;
     int logical_w_, logical_h_;
     WindowMode mode_;
 

@@ -82,6 +82,7 @@
 #include "apps/viewer/original_intro_run.hpp"
 #include "apps/viewer/save_slots.hpp"
 #include "apps/viewer/test_script.hpp"
+#include "apps/viewer/touch_names.hpp"
 #include "apps/viewer/save_view.hpp"
 #include "audio/game_audio.hpp"
 #include "apps/viewer/screens.hpp"
@@ -134,6 +135,7 @@
 #include "ui/embedded_lang.hpp"
 #include "ui/strings.hpp"
 #include "ui/toolbar.hpp"
+#include "ui/touch_hud.hpp"
 
 using namespace gaius;
 using gaius::formats::empire2::EmpireMap;
@@ -499,9 +501,14 @@ int main(int argc, char** argv) {
     // (viewer::read_test_script); the events go through the same SDL queue and translate_event as a player's.
     std::string test_script_path;
     std::string control_dir;  // --control DIR: steps read from DIR/cmd.txt while the game runs (test_script.hpp)
+    int window_w = 960, window_h = 600;
+    bool force_touch = false;  // --touch: behave as on a touch screen (headless captures, and trying it with a mouse)
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--test-script") == 0 && i + 1 < argc) test_script_path = argv[++i];
         if (std::strcmp(argv[i], "--control") == 0 && i + 1 < argc) control_dir = argv[++i];
+        if (std::strcmp(argv[i], "--touch") == 0) force_touch = true;
+        // --window WxH: the window's starting size (a phone's screen, with --touch).
+        if (std::strcmp(argv[i], "--window") == 0 && i + 1 < argc) std::sscanf(argv[++i], "%dx%d", &window_w, &window_h);
         if (std::strcmp(argv[i], "--capture-dir") == 0 && i + 1 < argc) capture_dir = argv[++i];
         if (std::strcmp(argv[i], "--capture-every") == 0 && i + 1 < argc) capture_every = std::atof(argv[++i]);
         if ((std::strcmp(argv[i], "--test-tutorial") == 0 || std::strcmp(argv[i], "--test-tutorial-goal") == 0) &&
@@ -833,6 +840,7 @@ int main(int argc, char** argv) {
     uint64_t saved_fingerprint = (save_mode && !new_career) ? viewer::save_fingerprint(save.raw) : 0;
     std::string toast_text;                            // a line of feedback ("Quicksaved") shown a moment
     Uint32 toast_until = 0;
+    bool has_touch = false;    // a touch screen (or --touch): known once SDL is up
     bool toast_place = false;  // a click on it goes to the province cell (toast_x, toast_y)
     bool toast_city = false;   // ... or, with toast_place, to the city's cell
     bool toast_news = false;   // news, which a refusal does not replace
@@ -854,7 +862,11 @@ int main(int argc, char** argv) {
     };
     // The same for something that happened on the province map: a click on the line goes there.
     const auto show_place_toast = [&](const std::string& text, int x, int y, Uint32 ms) {
-        show_toast(text, ms);
+        // On a touch screen the line's closing "(click)" reads "(tap)", in every language.
+        std::string words = text;
+        if (const size_t open = words.rfind('('); has_touch && open != std::string::npos && words.back() == ')')
+            words = words.substr(0, open) + ui::tr("(tap)");
+        show_toast(words, ms);
         toast_place = true;
         toast_city = false;
         toast_x = x;
@@ -1607,7 +1619,7 @@ int main(int argc, char** argv) {
         name_entry.fresh = true;
         screen = Screen::NameEntry;
         platform::set_text_entry(true);
-        show_toast(ui::tr("Type a name, then press Enter or OK"), 8000);
+        show_toast(has_touch ? ui::tr("Type a name, then tap OK") : ui::tr("Type a name, then press Enter or OK"), 8000);
     };
     auto apply_page_action = [&](int action) {
         namespace admin = systems::administration;
@@ -2042,7 +2054,7 @@ int main(int argc, char** argv) {
                    : m == ui::WindowModeSetting::Borderless ? platform::WindowMode::Borderless
                                                             : platform::WindowMode::Windowed;
         };
-        platform::Window window("Gaius", kLogicalW, kLogicalH, 960, 600,
+        platform::Window window("Gaius", kLogicalW, kLogicalH, window_w, window_h,
                                 screenshot_path.empty() ? window_mode_of(settings.window_mode)
                                                         : platform::WindowMode::Windowed);
         window.set_vsync(settings.frame_cap == 0);
@@ -2081,7 +2093,7 @@ int main(int argc, char** argv) {
         window.physical_size(&pw0, &ph0);
         // Touch presence is a fact SDL reports; screen size alone is not
         // enough to tell a small window from a small device.
-        bool has_touch = SDL_GetNumTouchDevices() > 0;
+        has_touch = force_touch || SDL_GetNumTouchDevices() > 0;
         ui::Breakpoint bp = ui_scale_override >= 0 ? static_cast<ui::Breakpoint>(ui_scale_override)
                                                    : ui::breakpoint_for(pw0, ph0, has_touch);
         // The Settings screen's UI scale, unless --ui-scale names one.
@@ -2125,7 +2137,8 @@ int main(int argc, char** argv) {
         // Pages, the screen strip and the province bar are laid out at 1x: the
         // same 320 x 200 constraint ui/toolbar.hpp describes -- at 2x a Forum
         // page's dozen rows would not fit the logical screen.
-        const ui::Metrics page_metrics = ui::metrics_for(ui::Breakpoint::Desktop);
+        ui::Metrics page_metrics = ui::metrics_for(ui::Breakpoint::Desktop);
+        page_metrics.touch = has_touch;
         const std::vector<ui::PanelButton> screen_tabs = {
             {ui::tr("City"), 900}, {ui::tr("Province"), 901}, {ui::tr("Maps"), 902}, {ui::tr("Forum"), 903}, {ui::tr("Settings"), 904}};
         std::vector<ui::PanelButton> overlay_buttons;
@@ -2670,20 +2683,20 @@ int main(int argc, char** argv) {
         // The original's cancel for a drag-built command, and touch's Undo.
         // 0x0F855 / 0x0D650: the help of the command in hand (DS:0x6D0C; none is command 0), over the city or the
         // province. The original waits in it for a click, so time stands still.
-        const auto open_help = [&]() {
-            if (!save_mode || !have_interface_art || !have_sprites || help_command >= 0) return;
-            if (screen == Screen::City)
-                help_command = tool_armed ? static_cast<int>(kBuildTools[tool_index]) : 0;
-            else if (screen == Screen::Province)
-                help_command = province_armed ? kProvinceCommands[province_command].id : 0;
-            else
-                return;
-            if (viewer::help_kind(help_command) == 0) {
-                help_command = -1;
-                return;
-            }
+        const auto open_help_for = [&](int command) {
+            if (!save_mode || !have_interface_art || !have_sprites || help_command >= 0 ||
+                viewer::help_kind(command) == 0)
+                return false;
+            help_command = command;
             help_resume = time_running;
             time_running = false;
+            return true;
+        };
+        const auto open_help = [&]() {
+            if (screen == Screen::City)
+                open_help_for(tool_armed ? static_cast<int>(kBuildTools[tool_index]) : 0);
+            else if (screen == Screen::Province)
+                open_help_for(province_armed ? kProvinceCommands[province_command].id : 0);
         };
         const auto close_help = [&]() {
             help_command = -1;
@@ -2713,12 +2726,6 @@ int main(int argc, char** argv) {
         // in for the right button.
         bool touch_building = false;
         bool touch_undo = false;
-        ui::PanelLayout undo_strip = ui::strip_layout({{ui::tr("Undo"), 950}}, page_metrics, kLogicalW);
-        if (!undo_strip.tabs.empty() && !strip.tabs.empty()) {
-            ui::Rect& r = undo_strip.tabs[0];
-            r.x = kLogicalW - r.w - 2;
-            r.y = strip.tabs[0].y + strip.tabs[0].h + 2;
-        }
         const auto drag_tool_here = [&]() {
             if (screen == Screen::City)
                 return tool_armed && (systems::construction::placement_spec(kBuildTools[tool_index]).kind ==
@@ -2734,17 +2741,44 @@ int main(int argc, char** argv) {
         // point", shared by the real input path and --test-click. The
         // toolbar gets first refusal: a click on the panel selects a tool
         // and must NOT also fall through to the map underneath it.
+        const auto go_to_message = [&]() {
+            const systems::messages::Message m = sim.messages.current;
+            sim.messages.timer = 0;
+            sim.messages.current.place = systems::messages::Place::None;
+            if (m.place == systems::messages::Place::City) {
+                screen = Screen::City;
+                cam.x = (m.x - 10) * city_cell_px;
+                cam.y = (m.y - 5) * city_cell_px;
+                cam.clamp();
+                city_view_from_save = false;
+            } else {
+                screen = Screen::Province;
+                pcam.x = (m.x - 10) * render::kProvincePx;
+                pcam.y = (m.y - 5) * render::kProvincePx;
+                pcam.clamp();
+                province_view_from_save = false;
+                province_image_dirty = true;
+            }
+            if (toolbar.original_bar()) toolbar.set_bar_page(0);
+            tool_armed = false;
+            province_armed = false;
+            order_cohort = patrol_x = patrol_y = -1;
+            city_image_dirty = true;
+        };
+        // A finger's slack, in pixels of the 320 x 200 picture.
+        constexpr int kFingerSlop = 8;
+        // A toast's line is 12 rows high: a finger gets six more on each side of it.
+        const auto toast_hit = [&](int lx, int ly) {
+            const int slack = has_touch ? 6 : 0;
+            return ui::Rect{toast_box.x, toast_box.y - slack, toast_box.w, toast_box.h + 2 * slack}.contains(lx, ly);
+        };
         auto handle_select_logical = [&](int lx, int ly, bool synthetic) {
             if (!save_mode) return;
+            if (select_is_touch && buttons_key() >= 0)
+                ui::snap_to_button(buttons_for(buttons_key()), kFingerSlop, lx, ly);
             if (pause_until_click) {
                 pause_until_click = false;  // 0x0F070: a click ends the pause
                 time_running = true;
-                return;
-            }
-            if (touch_undo && !undo_strip.tabs.empty() && undo_strip.tabs[0].contains(lx, ly) &&
-                (screen == Screen::City || screen == Screen::Province)) {
-                cancel_drag();
-                touch_undo = false;
                 return;
             }
             touch_undo = false;
@@ -2794,6 +2828,8 @@ int main(int argc, char** argv) {
             if (screen == Screen::Choice && choice_overlay()) {
                 const int item = viewer::type_menu_item(lx, ly);
                 if (item >= 0) choose_type(viewer::kActionChoice + item);
+                // A finger has no right button: a tap beside the menu calls it off.
+                else if (select_is_touch && !viewer::type_menu_contains(lx, ly)) choose_type(viewer::kActionBack);
                 return;
             }
             if (screen == Screen::Notice && have_interface_art && !hints_notice()) {
@@ -2802,7 +2838,9 @@ int main(int argc, char** argv) {
             }
             if (page_screen()) {
                 const ui::Page page = current_page();
-                const int action = ui::hit_test(page, ui::layout(page, page_metrics, kLogicalW, kLogicalH), lx, ly);
+                const ui::PanelLayout lay = ui::layout(page, page_metrics, kLogicalW, kLogicalH);
+                const int action = select_is_touch ? ui::hit_test_near(page, lay, lx, ly, kFingerSlop)
+                                                   : ui::hit_test(page, lay, lx, ly);
                 if (action >= 0) {
                     if (screen == Screen::Settings) {
                         on_settings_action(action);
@@ -2855,7 +2893,7 @@ int main(int argc, char** argv) {
                 return;
             }
             if (toast_live() && toast_place && (screen == Screen::City || screen == Screen::Province) &&
-                toast_box.contains(lx, ly) && toast_city) {
+                toast_hit(lx, ly) && toast_city) {
                 screen = Screen::City;
                 cam.x = (toast_x - 10) * city_cell_px;
                 cam.y = (toast_y - 5) * city_cell_px;
@@ -2869,7 +2907,7 @@ int main(int argc, char** argv) {
                 return;
             }
             if (toast_live() && toast_place && (screen == Screen::City || screen == Screen::Province) &&
-                toast_box.contains(lx, ly)) {
+                toast_hit(lx, ly)) {
                 screen = Screen::Province;
                 pcam.x = (toast_x - 10) * render::kProvincePx;
                 pcam.y = (toast_y - 5) * render::kProvincePx;
@@ -2884,6 +2922,11 @@ int main(int argc, char** argv) {
                 return;
             }
             if (message_visible() && message_box().contains(lx, ly)) {
+                // A finger has no right button: its tap on a message with a place goes there.
+                if (select_is_touch && sim.messages.current.place != systems::messages::Place::None) {
+                    go_to_message();
+                    return;
+                }
                 // 0x0F93A, the left button's release over the box (x < 256, y < 48): the message goes on the next
                 // frame (DS:0x6C7A = 1) and forgets its place (DS:0x6C72 = 0). Going there is the right button's.
                 sim.messages.timer = 1;
@@ -3079,9 +3122,16 @@ int main(int argc, char** argv) {
                 using Kind = systems::construction::PlacementKind;
                 const bool sized = spec.kind == Kind::MultiCell || spec.kind == Kind::VariantSelected;
                 const int w = sized ? std::max(1, spec.width) : 1, h = sized ? std::max(1, spec.height) : 1;
-                const bool on_preview = touch_preview_x >= 0 && touch_preview_tool == tool_index &&
-                                        cell_x >= touch_preview_x && cell_x < touch_preview_x + w &&
-                                        cell_y >= touch_preview_y && cell_y < touch_preview_y + h;
+                // The building as drawn, and a little round it, confirms: a cell is small under a finger.
+                const auto on_screen = [&](int cell, double from) {
+                    return static_cast<int>((cell * city_cell_px - from) * cam.zoom);
+                };
+                const bool on_preview =
+                    touch_preview_x >= 0 && touch_preview_tool == tool_index &&
+                    ui::confirm_hit(ui::Rect{on_screen(touch_preview_x, cam.x), on_screen(touch_preview_y, cam.y),
+                                             static_cast<int>(w * city_cell_px * cam.zoom),
+                                             static_cast<int>(h * city_cell_px * cam.zoom)},
+                                    lx, ly, 5);
                 if (!on_preview) {
                     // Centred on the finger: a footprint hung from its corner spread down and right onto the road.
                     touch_preview_x = std::max(0, cell_x - (w - 1) / 2);
@@ -3195,6 +3245,50 @@ int main(int argc, char** argv) {
         double pad_pointer_x = 0, pad_pointer_y = 0;
         bool pad_pointer_moved = false;
         bool click_latched = false;  // a left press this frame, even if the button is up again by the time it is polled
+        // Touch (ui/touch_hud.hpp): the buttons beside the picture, as drawn last frame, and a finger held still.
+        ui::HudLayout hud;
+        ui::LongPress long_press;
+        bool long_swallow = false;  // the held finger has done its work: what it does until it lifts is nothing
+        bool hud_drag = false;      // a finger that went down on a button and slid: no map scroll
+        std::vector<uint8_t> hud_stone;
+        if (has_touch && have_interface_art) {
+            formats::IndexedImage canvas = ui::blank_canvas();
+            ui::draw_panel(canvas, interface_art, 0, 0, 2, 2);
+            std::vector<uint8_t> whole;
+            ui::canvas_to_rgb(canvas, interface_art.palette, whole);
+            for (int y = 0; y < ui::kHudPicturePx; ++y)
+                hud_stone.insert(hud_stone.end(), whole.begin() + y * canvas.width * 3,
+                                 whole.begin() + (y * canvas.width + ui::kHudPicturePx) * 3);
+        }
+        // Where a finger has been held: a bar button's help, or the name of what is on the map. False: nothing there,
+        // and the finger's lift is an ordinary tap.
+        const auto held_finger = [&](int px, int py) {
+            if (!save_mode || help_command >= 0 || ui::hud_hit(hud, px, py) >= 0) return false;
+            int lx = 0, ly = 0;
+            if (!window.window_to_logical(px, py, &lx, &ly)) return false;
+            if (screen != Screen::City && screen != Screen::Province) return false;
+            const bool city = screen == Screen::City;
+            const ui::Toolbar& bar = city ? toolbar : province_toolbar;
+            const bool original = city ? toolbar.original_bar() : province_orig();
+            if (original ? bar.contains(lx, ly) : city ? toolbar.contains(lx, ly) : province_panel_contains(lx, ly)) {
+                const int hit = !city && !original ? -1 : bar.hit_test(lx, ly);
+                if (hit < 0) return false;
+                if (!open_help_for(bar.plaque_id(hit))) show_toast(ui::tr(bar.label(hit)));
+                return true;
+            }
+            if (message_visible() && message_box().contains(lx, ly)) return false;
+            const Camera& c = city ? cam : pcam;
+            const int cell = city ? city_cell_px : render::kProvincePx;
+            const int x = static_cast<int>(c.x + lx / c.zoom) / cell, y = static_cast<int>(c.y + ly / c.zoom) / cell;
+            const int w = city ? model::kCityW : systems::province::kMapW;
+            const int h = city ? model::kCityH : systems::province::kMapW;
+            if (x < 0 || y < 0 || x >= w || y >= h) return false;
+            show_toast(ui::tr(city ? viewer::city_tile_name(state.city.tile[y][x])
+                                   : viewer::province_tile_name(
+                                         state.empire.cells[static_cast<size_t>(y) * systems::province::kMapW + x])),
+                       2500);
+            return true;
+        };
         std::vector<viewer::ScriptStep> test_script;
         size_t test_script_next = 0;
         if (!test_script_path.empty()) {
@@ -3273,7 +3367,19 @@ int main(int argc, char** argv) {
                         running = false;
                         break;
                     }
-                    if (st.kind == viewer::ScriptStep::Shot) continue;
+                    if (st.kind == viewer::ScriptStep::Shot || st.kind == viewer::ScriptStep::WinShot) continue;
+                    if (st.kind == viewer::ScriptStep::Sleep) {
+                        SDL_Delay(static_cast<Uint32>(std::max(0, st.x)));
+                        continue;
+                    }
+                    if (viewer::finger_step(st)) {
+                        int fw = 0, fh = 0;
+                        window.physical_size(&fw, &fh);
+                        for (const SDL_Event& e :
+                             viewer::script_events(st, 0, 0, SDL_GetWindowID(window.sdl_window()), fw, fh))
+                            SDL_PushEvent(const_cast<SDL_Event*>(&e));
+                        break;
+                    }
                     int wx = 0, wy = 0;
                     window.logical_to_window(st.x, st.y, &wx, &wy);
                     if (st.kind != viewer::ScriptStep::Key && st.kind != viewer::ScriptStep::Text) {
@@ -3292,12 +3398,24 @@ int main(int argc, char** argv) {
             for (size_t k = test_script_next; k < test_script.size() && test_script[k].frame <= frame_count; ++k) {
                 if (k == test_script_next) test_script_next = k + 1;
                 const viewer::ScriptStep& st = test_script[k];
-                if (st.kind == viewer::ScriptStep::Shot) {
+                if (st.kind == viewer::ScriptStep::Shot || st.kind == viewer::ScriptStep::WinShot) {
                     test_script_next = k;  // taken below, after this frame is drawn
                     break;
                 }
+                if (st.kind == viewer::ScriptStep::Sleep) {
+                    SDL_Delay(static_cast<Uint32>(std::max(0, st.x)));
+                    continue;
+                }
                 if (st.kind == viewer::ScriptStep::Quit) {
                     running = false;
+                    continue;
+                }
+                if (viewer::finger_step(st)) {  // window pixels: the touch buttons lie outside the picture
+                    int fw = 0, fh = 0;
+                    window.physical_size(&fw, &fh);
+                    for (const SDL_Event& e :
+                         viewer::script_events(st, 0, 0, SDL_GetWindowID(window.sdl_window()), fw, fh))
+                        SDL_PushEvent(const_cast<SDL_Event*>(&e));
                     continue;
                 }
                 int wx = 0, wy = 0;
@@ -3386,8 +3504,66 @@ int main(int argc, char** argv) {
                 }
                 int pw, ph;
                 window.physical_size(&pw, &ph);
+                if (event.type == SDL_FINGERDOWN || event.type == SDL_FINGERMOTION || event.type == SDL_FINGERUP) {
+                    const float fx = event.tfinger.x * pw, fy = event.tfinger.y * ph;
+                    if (event.type == SDL_FINGERDOWN) long_press.down(fx, fy, SDL_GetTicks());
+                    if (event.type == SDL_FINGERMOTION && long_press.fingers == 1) long_press.move(fx, fy, 0.015f * pw);
+                    if (event.type == SDL_FINGERUP) long_press.up();
+                }
                 auto cmd = platform::translate_event(event, pw, ph);
+                if (long_swallow) {
+                    if (long_press.fingers == 0) long_swallow = false;
+                    if (cmd && cmd->touch) continue;
+                }
                 if (!cmd) continue;
+                if (has_touch && save_mode) {
+                    // A finger that slides off a touch button does not scroll the map; lifted on the button it
+                    // started on, it pressed it after all.
+                    if (cmd->type == platform::CommandType::PanBegin && ui::hud_hit(hud, cmd->x, cmd->y) >= 0) {
+                        hud_drag = true;
+                        continue;
+                    }
+                    if (hud_drag && cmd->touch) {
+                        if (cmd->type == platform::CommandType::PanMove) continue;
+                        if (cmd->type == platform::CommandType::PanEnd) {
+                            hud_drag = false;
+                            if (ui::hud_hit(hud, cmd->x, cmd->y) !=
+                                ui::hud_hit(hud, static_cast<int>(long_press.x), static_cast<int>(long_press.y)))
+                                continue;
+                            cmd->type = platform::CommandType::Select;
+                        }
+                    }
+                    const int pressed = cmd->type == platform::CommandType::Select && !cmd->from_gamepad
+                                            ? ui::hud_hit(hud, cmd->x, cmd->y)
+                                            : -1;
+                    if (pressed >= 0) {
+                        // The button becomes the command it stands for, and goes on as that.
+                        cmd->x = cmd->y = -1;
+                        switch (hud.items[static_cast<size_t>(pressed)].id) {
+                            case ui::HudButton::Back:
+                                touch_preview_x = touch_preview_y = -1;
+                                cmd->type = platform::CommandType::Secondary;
+                                break;
+                            case ui::HudButton::Menu: cmd->type = platform::CommandType::Menu; break;
+                            case ui::HudButton::Help: cmd->type = platform::CommandType::Help; break;
+                            case ui::HudButton::Undo:
+                                touch_undo = false;
+                                cmd->type = platform::CommandType::CancelDrag;
+                                break;
+                            case ui::HudButton::Pause:
+                                if (pause_until_click) {
+                                    pause_until_click = false;
+                                    time_running = false;  // toggled on below
+                                }
+                                cmd->type = platform::CommandType::ToggleTime;
+                                break;
+                            case ui::HudButton::Speed:
+                                game_options.set(ui::kOptSpeed, ui::next_touch_speed(sim.speed));
+                                options_changed();
+                                continue;
+                        }
+                    }
+                }
                 if (save_mode && screen == Screen::Arrival) {
                     const platform::CommandType t = cmd->type;
                     if (t == platform::CommandType::Quit) running = false;
@@ -3523,28 +3699,7 @@ int main(int argc, char** argv) {
                             // is the ordinary right click (0x0FB6C, scroll mode / command mode).
                             int mx = 0, my = 0;
                             if (window.window_to_logical(cmd->x, cmd->y, &mx, &my) && message_box().contains(mx, my)) {
-                                const systems::messages::Message m = sim.messages.current;
-                                sim.messages.timer = 0;
-                                sim.messages.current.place = systems::messages::Place::None;
-                                if (m.place == systems::messages::Place::City) {
-                                    screen = Screen::City;
-                                    cam.x = (m.x - 10) * city_cell_px;
-                                    cam.y = (m.y - 5) * city_cell_px;
-                                    cam.clamp();
-                                    city_view_from_save = false;
-                                } else {
-                                    screen = Screen::Province;
-                                    pcam.x = (m.x - 10) * render::kProvincePx;
-                                    pcam.y = (m.y - 5) * render::kProvincePx;
-                                    pcam.clamp();
-                                    province_view_from_save = false;
-                                    province_image_dirty = true;
-                                }
-                                if (toolbar.original_bar()) toolbar.set_bar_page(0);
-                                tool_armed = false;
-                                province_armed = false;
-                                order_cohort = patrol_x = patrol_y = -1;
-                                city_image_dirty = true;
+                                go_to_message();
                                 break;
                             }
                         }
@@ -3777,6 +3932,15 @@ int main(int argc, char** argv) {
                         break;
                     }
                     case platform::CommandType::PanEnd:
+                        if (cmd->touch && cmd->fingers >= 2 && (screen == Screen::City || screen == Screen::Province)) {
+                            // A pinch ends on a whole zoom, about the middle of the view, so the pixels stay square.
+                            Camera& c = screen == Screen::Province ? pcam : cam;
+                            const double mid_x = c.x + kLogicalW / c.zoom / 2, mid_y = c.y + c.visible_h / c.zoom / 2;
+                            c.zoom = ui::snap_zoom(c.zoom);
+                            c.x = mid_x - kLogicalW / c.zoom / 2;
+                            c.y = mid_y - c.visible_h / c.zoom / 2;
+                            c.clamp();
+                        }
                         if (touch_building) {
                             touch_undo = !drag_undo.empty();
                             // The road, wall, plaza or clearing is laid: the tool is put away, so the next finger that
@@ -3816,6 +3980,11 @@ int main(int argc, char** argv) {
                 }
             }
 
+            // A finger held still long enough.
+            if (long_press.poll(SDL_GetTicks()) && has_touch &&
+                held_finger(static_cast<int>(long_press.x), static_cast<int>(long_press.y)))
+                long_swallow = true;
+
             if (save_mode) {
                 // The original screens' buttons, once a frame (0x0D41D).
                 const int key = buttons_key();
@@ -3831,7 +4000,8 @@ int main(int argc, char** argv) {
                     wx = control_mx;
                     wy = control_my;
                 }
-                if (!window.window_to_logical(wx, wy, &lx, &ly)) lx = ly = -1;
+                if (!window.window_to_logical(wx, wy, &lx, &ly) || ui::hud_hit(hud, wx, wy) >= 0) lx = ly = -1;
+                if (has_touch && key >= 0) ui::snap_to_button(active_buttons, kFingerSlop, lx, ly);
                 pointer.x = lx;
                 pointer.y = ly;
                 // The buttons are polled once a frame, so a click (or a touch's tap) that begins and ends between two
@@ -3879,7 +4049,7 @@ int main(int argc, char** argv) {
                     const Uint32 mouse = SDL_GetMouseState(&mx, &my);
                     window.physical_size(&pw_edge, &ph_edge);
                     constexpr int kEdgePx = 6;
-                    if (settings.edge_scroll && !control.on() && mouse == 0 && SDL_GetMouseFocus() == window.sdl_window()) {
+                    if (settings.edge_scroll && !has_touch && !control.on() && mouse == 0 && SDL_GetMouseFocus() == window.sdl_window()) {
                         if (mx <= kEdgePx) ex = -1;
                         else if (mx >= pw_edge - 1 - kEdgePx) ex = 1;
                         if (my <= kEdgePx) ey = -1;
@@ -4524,9 +4694,6 @@ int main(int argc, char** argv) {
             }
             if (save_mode && screen == Screen::City && !toolbar.original_bar())
                 ui::render_strip(screen_tabs, 0, strip, frame, kLogicalW, kLogicalH, page_metrics, font);
-            if (save_mode && touch_undo && !drag_undo.empty() && (screen == Screen::City || screen == Screen::Province))
-                ui::render_strip({{ui::tr("Undo"), 950}}, -1, undo_strip, frame, kLogicalW, kLogicalH, page_metrics,
-                                 font);
             // Cells a drag passed over and left as a gap, framed in red until filled or a while has gone.
             if (save_mode && (screen == Screen::City || screen == Screen::Province) && !gap_marks.empty()) {
                 const Uint32 now = SDL_GetTicks();
@@ -4766,6 +4933,42 @@ int main(int argc, char** argv) {
                         frame[i + 2] = c.b;
                     }
             }
+            // The touch buttons for what is on show (they take effect on the next frame's taps).
+            if (has_touch && save_mode) {
+                ui::HudState h;
+                h.map = help_command < 0 && (screen == Screen::City || screen == Screen::Province);
+                h.running = time_running;
+                h.speed = sim.speed;
+                h.armed = h.map && (screen == Screen::City ? tool_armed : province_armed);
+                h.undo = h.map && touch_undo && !drag_undo.empty();
+                const bool previewing = touch_preview_x >= 0 && touch_preview_tool == tool_index;
+                const bool own_page = screen == Screen::Forum || screen == Screen::Maps || screen == Screen::EmpireMap;
+                const bool other_page = screen == Screen::ForumHall || screen == Screen::Files ||
+                                        screen == Screen::Settings || screen == Screen::NameEntry ||
+                                        screen == Screen::Tutorial || screen == Screen::Choice || screen == Screen::News;
+                int ww = 0, wh = 0;
+                window.physical_size(&ww, &wh);
+                const bool beside = !ui::hud_layout(ww, wh, h).overlay;
+                h.back = help_command >= 0 || own_page || (beside && other_page) || h.armed ||
+                         (h.map && screen == Screen::City && previewing) ||
+                         (screen == Screen::Province && (order_cohort >= 0 || patrol_x >= 0));
+                hud = ui::hud_layout(ww, wh, h);
+                window.set_margins(hud.margin_left, hud.margin_right);
+                std::vector<platform::Patch> patches;
+                const int held = long_press.fingers == 1
+                                     ? ui::hud_hit(hud, static_cast<int>(long_press.x), static_cast<int>(long_press.y))
+                                     : -1;
+                for (size_t i = 0; i < hud.items.size(); ++i) {
+                    const ui::HudItem& item = hud.items[i];
+                    patches.push_back({item.r.x, item.r.y, item.r.w, item.r.h, ui::kHudPicturePx,
+                                       ui::hud_picture(item.id, h, &hud_stone, static_cast<int>(i) == held)});
+                }
+                window.set_patches(std::move(patches));
+            }
+            std::vector<uint8_t> window_shot;
+            if (test_script_next < test_script.size() && test_script[test_script_next].frame <= frame_count &&
+                test_script[test_script_next].kind == viewer::ScriptStep::WinShot)
+                window.capture_next(&window_shot);
             window.present_rgb24(frame);
             // --capture-dir: the picture just shown, every few seconds and only when it has changed.
             if (!capture_dir.empty() && !focus_paused && frame.size() == static_cast<size_t>(kLogicalW) * kLogicalH * 3 &&
@@ -4841,9 +5044,17 @@ int main(int argc, char** argv) {
             }
             control_end.clear();
             while (test_script_next < test_script.size() && test_script[test_script_next].frame <= frame_count &&
-                   test_script[test_script_next].kind == viewer::ScriptStep::Shot) {
+                   (test_script[test_script_next].kind == viewer::ScriptStep::Shot ||
+                    test_script[test_script_next].kind == viewer::ScriptStep::WinShot)) {
                 const std::string& shot = test_script[test_script_next].text;
-                stbi_write_png(shot.c_str(), kLogicalW, kLogicalH, 3, frame.data(), kLogicalW * 3);
+                if (test_script[test_script_next].kind == viewer::ScriptStep::Shot) {
+                    stbi_write_png(shot.c_str(), kLogicalW, kLogicalH, 3, frame.data(), kLogicalW * 3);
+                } else {
+                    int ww = 0, wh = 0;
+                    window.physical_size(&ww, &wh);
+                    if (window_shot.size() == static_cast<size_t>(ww) * wh * 3)
+                        stbi_write_png(shot.c_str(), ww, wh, 3, window_shot.data(), ww * 3);
+                }
                 std::printf("--test-script: frame %d -> %s\n", frame_count, shot.c_str());
                 ++test_script_next;
             }

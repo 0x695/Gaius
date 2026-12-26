@@ -192,6 +192,7 @@ add_library(gaius_ui STATIC
   ui/start_screen.cpp
   ui/forum_screens.cpp
   ui/toolbar.cpp
+  ui/touch_hud.cpp
   ui/panel.cpp
   ui/pad_glyphs.cpp
   ui/settings.cpp

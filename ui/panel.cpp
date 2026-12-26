@@ -156,13 +156,24 @@ PanelLayout layout(const Page& page, const Metrics& m, int w, int h) {
     }
     lay.title = Rect{x0, y, x1 - x0, lh};
     y += lh + 3 * m.scale;
-    const int arrow = lh;
+    // For a finger the rows spread over what room the page has, and the arrows grow with them.
+    int row_h = lh, arrow = lh;
+    if (m.touch && m.scale == 1 && !page.rows.empty() && page.charts.empty()) {
+        int below = 3 * m.scale;
+        if (!page.buttons.empty()) {
+            const std::vector<Rect> probe = flow(page.buttons, m, x0, x1, 0);
+            below += probe.back().y + probe.back().h + 2;
+        }
+        const int room = lay.frame.y + lay.frame.h - below - y;
+        row_h = std::clamp(room / static_cast<int>(page.rows.size()) - m.scale, lh, 15);
+        arrow = row_h + (row_h > lh ? 5 : 0);
+    }
     for (const PanelRow& row : page.rows) {
-        lay.rows.push_back(Rect{x0, y, x1 - x0, lh});
+        lay.rows.push_back(Rect{x0, y, x1 - x0, row_h});
         const bool arrows = row.down_action >= 0 || row.up_action >= 0;
-        lay.up.push_back(arrows ? Rect{x1 - arrow, y, arrow, arrow} : Rect{});
-        lay.down.push_back(arrows ? Rect{x1 - 2 * arrow - m.scale, y, arrow, arrow} : Rect{});
-        y += lh + m.scale;
+        lay.up.push_back(arrows ? Rect{x1 - arrow, y, arrow, row_h} : Rect{});
+        lay.down.push_back(arrows ? Rect{x1 - 2 * arrow - (row_h > lh ? 2 : 1) * m.scale, y, arrow, row_h} : Rect{});
+        y += row_h + m.scale;
     }
     if (!page.charts.empty()) {
         const int gap = 6 * m.scale, cw = (x1 - x0 - gap) / 2, ch = 5 * lh;
@@ -194,6 +205,28 @@ int hit_test(const Page& page, const PanelLayout& lay, int x, int y) {
     return -1;
 }
 
+int hit_test_near(const Page& page, const PanelLayout& lay, int x, int y, int slop) {
+    if (const int hit = hit_test(page, lay, x, y); hit >= 0) return hit;
+    int best = -1, best_d = slop * slop + 1;
+    const auto consider = [&](const Rect& r, int action) {
+        if (action < 0 || r.w == 0) return;
+        const int dx = std::max({r.x - x, 0, x - (r.x + r.w - 1)}), dy = std::max({r.y - y, 0, y - (r.y + r.h - 1)});
+        if (dx * dx + dy * dy < best_d) {
+            best_d = dx * dx + dy * dy;
+            best = action;
+        }
+    };
+    for (size_t i = 0; i < lay.tabs.size() && i < page.tabs.size(); ++i)
+        if (page.tabs[i].enabled) consider(lay.tabs[i], page.tabs[i].action);
+    for (size_t i = 0; i < lay.rows.size() && i < page.rows.size(); ++i) {
+        consider(lay.down[i], page.rows[i].down_action);
+        consider(lay.up[i], page.rows[i].up_action);
+    }
+    for (size_t i = 0; i < lay.buttons.size() && i < page.buttons.size(); ++i)
+        if (page.buttons[i].enabled) consider(lay.buttons[i], page.buttons[i].action);
+    return best;
+}
+
 void render(const Page& page, const PanelLayout& lay, std::vector<uint8_t>& rgb, int w, int h, const Metrics& m,
             const GameFont* font, int hovered) {
     if (rgb.size() < static_cast<size_t>(w) * h * 3) return;
@@ -207,9 +240,10 @@ void render(const Page& page, const PanelLayout& lay, std::vector<uint8_t>& rgb,
     for (size_t i = 0; i < lay.rows.size(); ++i) {
         const PanelRow& row = page.rows[i];
         const Rect r = lay.rows[i];
-        text(rgb, w, h, r.x, r.y + m.scale, row.label, m, font);
+        const int ty = r.y + m.scale + (m.touch ? std::max(0, r.h - 10 * m.scale) / 2 : 0);
+        text(rgb, w, h, r.x, ty, row.label, m, font);
         const int right = lay.down[i].w ? lay.down[i].x - 3 * m.scale : r.x + r.w;
-        text(rgb, w, h, right - text_w(row.value, m, font), r.y + m.scale, row.value, m, font);
+        text(rgb, w, h, right - text_w(row.value, m, font), ty, row.value, m, font);
         draw_arrow(rgb, w, h, lay.down[i], false, row.down_action >= 0 && row.down_action == hovered);
         draw_arrow(rgb, w, h, lay.up[i], true, row.up_action >= 0 && row.up_action == hovered);
     }

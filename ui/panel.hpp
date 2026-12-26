@@ -80,6 +80,8 @@ PanelLayout layout(const Page& page, const Metrics& m, int w, int h);
 
 // The action under a point, or -1. Disabled buttons don't count.
 int hit_test(const Page& page, const PanelLayout& lay, int x, int y);
+// The same for a finger: a point that misses every element takes the nearest one within `slop` pixels.
+int hit_test_near(const Page& page, const PanelLayout& lay, int x, int y, int slop);
 
 // Draws the page over the whole buffer. `hovered` is an action id (or -1).
 void render(const Page& page, const PanelLayout& lay, std::vector<uint8_t>& rgb, int w, int h, const Metrics& m,

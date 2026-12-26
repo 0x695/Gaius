@@ -53,4 +53,7 @@ void draw_buttons(formats::IndexedImage& img, const formats::PL8Sheet& blocks, s
 // The button at a logical point, or -1.
 int button_at(const std::vector<Button>& buttons, int x, int y);
 
+// A finger's allowance: a point beside every button but within `slop` pixels of one is moved onto it.
+void snap_to_button(const std::vector<Button>& buttons, int slop, int& x, int& y);
+
 }  // namespace gaius::ui

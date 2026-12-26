@@ -103,7 +103,7 @@ inline constexpr TutorialStep kTutorialSteps[] = {
      {"A city begins with its Forum. It gathers the taxes of the houses around it and sends its citizens along the roads.",
       "Find open land near water, choose Forum, take the first type (Aventine, 60 Dn) and place it.",
       "The arrow keys scroll the map, and so does the pointer at the screen's edge. The right button puts a tool away."},
-     "Drag a finger to scroll the map. Tap the map to see what would be built there, tap it again to build.",
+     "Drag a finger to scroll. Tap the map to see a building there, tap it again to build. The cross puts it away.",
      TutorialAlt::Touch},
     {TutorialGoal::Roads, "Lay 12 cells of road", "Roads",
      {"Houses grow only where the Forum's citizens pass, and those keep to the roads.",

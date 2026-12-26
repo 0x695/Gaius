@@ -7,6 +7,7 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 ## [Unreleased]
 
 ### Added
+- Touch screens (Android, the web on a phone): buttons beside the picture for back / put away, pause, game speed, settings, help and undo; a held finger shows a button's help or names what is on the map; a tap on a message goes to its place; finger-sized allowances on pages, menus and the original's buttons; a pinch ends on a whole zoom. `gaius_viewer --touch` tries it on a desktop.
 - With Workshop in hand, the label by the pointer says how many workshops of those goods the city already has ("Workshop - Wheat (1 made)"), before another is built.
 - The first tents to fold on poor land bring the remedy once: a tutorial page, or without the tutorial a line ("Poor land - add work, Forum or Baths").
 - A cell that a road, pipe, wall or plaza drag could not use is framed in red for a while, on the city and the province map, so the gap it leaves can be found.

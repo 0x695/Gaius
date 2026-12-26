@@ -94,6 +94,7 @@ Window::Window(const std::string& title, int logical_w, int logical_h, int initi
 }
 
 Window::~Window() {
+    if (patch_texture_) SDL_DestroyTexture(patch_texture_);
     if (texture_) SDL_DestroyTexture(texture_);
     if (renderer_) SDL_DestroyRenderer(renderer_);
     if (window_) SDL_DestroyWindow(window_);
@@ -142,10 +143,11 @@ void Window::recompute_viewport() {
     if (pw <= 0 || ph <= 0) return;
 
     // Letterbox: fit logical_w x logical_h into pw x ph preserving aspect ratio.
-    double scale = std::min(static_cast<double>(pw) / logical_w_, static_cast<double>(ph) / logical_h_);
+    const int usable = std::max(1, pw - margin_left_ - margin_right_);
+    double scale = std::min(static_cast<double>(usable) / logical_w_, static_cast<double>(ph) / logical_h_);
     viewport_w_ = static_cast<int>(logical_w_ * scale);
     viewport_h_ = static_cast<int>(logical_h_ * scale);
-    viewport_x_ = (pw - viewport_w_) / 2;
+    viewport_x_ = margin_left_ + (usable - viewport_w_) / 2;
     viewport_y_ = (ph - viewport_h_) / 2;
 }
 
@@ -176,7 +178,34 @@ void Window::present_rgb24(const std::vector<uint8_t>& rgb) {
 
     SDL_Rect dst{viewport_x_, viewport_y_, viewport_w_, viewport_h_};
     SDL_RenderCopy(renderer_, texture_, nullptr, &dst);
+    for (const Patch& p : patches_) {
+        if (p.src <= 0 || p.rgb.size() < static_cast<size_t>(p.src) * p.src * 3) continue;
+        if (!patch_texture_ || patch_src_ != p.src) {
+            if (patch_texture_) SDL_DestroyTexture(patch_texture_);
+            patch_texture_ =
+                SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STATIC, p.src, p.src);
+            patch_src_ = p.src;
+        }
+        if (!patch_texture_) break;
+        SDL_UpdateTexture(patch_texture_, nullptr, p.rgb.data(), p.src * 3);
+        const SDL_Rect at{p.x, p.y, p.w, p.h};
+        SDL_RenderCopy(renderer_, patch_texture_, nullptr, &at);
+    }
+    if (capture_) {
+        int pw = 0, ph = 0;
+        physical_size(&pw, &ph);
+        capture_->assign(static_cast<size_t>(pw) * ph * 3, 0);
+        if (SDL_RenderReadPixels(renderer_, nullptr, SDL_PIXELFORMAT_RGB24, capture_->data(), pw * 3) != 0)
+            capture_->clear();
+        capture_ = nullptr;
+    }
     SDL_RenderPresent(renderer_);
+}
+
+void Window::set_margins(int left, int right) {
+    margin_left_ = left;
+    margin_right_ = right;
+    recompute_viewport();
 }
 
 bool Window::window_to_logical(int win_x, int win_y, int* logical_x, int* logical_y) const {

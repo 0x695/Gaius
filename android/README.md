@@ -31,12 +31,21 @@ A touch screen gets a one-time page on the controls:
 
 | Gesture | Does |
 |---|---|
-| Tap | Choose a building, press a button. On the map with a building chosen, the first tap shows it there with its cost (a finger cannot hover); a tap on that building builds it, a tap elsewhere moves the preview |
-| One finger drag | Scroll the map; with Road, Wall, Plaza or Clear Area (or a province road, wall or highway), lay it along the drag, after which the tool puts itself away so the next drag scrolls |
-| **Undo** (appears after a built drag) | Takes the drag back and refunds it, as the original's right button during a drag |
-| Two fingers drag / pinch | Scroll / zoom |
+| Tap | Choose a building, press a button. On the map with a building chosen, the first tap shows it there with its cost (a finger cannot hover); a tap on it, or just beside it, builds it, a tap elsewhere moves the preview |
+| One finger drag | Scroll the map; with Road, Wall, Plaza, Clear Area or Housing (or a province road, wall or highway), lay it along the drag, after which the tool puts itself away so the next drag scrolls |
+| Hold (half a second) | On a button of the bar, that command's help; on the map, the name of what is under the finger |
+| Two fingers drag / pinch | Scroll / zoom (a pinch ends on a whole zoom, so the pixels stay square) |
 | Two finger tap | Back (the right mouse button) |
-| Back button | Settings; again, leaves them |
+| Tap a message or a news line | Go to the place it speaks of |
+| Back button (the phone's) | Settings; again, leaves them |
+
+The buttons beside the picture (`ui/touch_hud.hpp`, about 9 mm each) do the
+same without any gesture: **arrow** back, **cross** put the tool away,
+**bars / triangle** pause and run, **two arrows** the game speed (10, 40, 70,
+100), **lines** Settings, **question mark** the chosen command's help, and
+**hooked arrow** undo the last built drag. On a wide screen they sit in the
+black bars at the sides; where there is room on one side only the picture moves
+over, and on a 16:10 screen they lie over the map's right edge.
 
 Settings (speed, sound, load, save, language, controls) are the same screen as
 on the desktop, with a Back button on every tab. The toolbar is the original's
