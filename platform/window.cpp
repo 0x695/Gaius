@@ -59,6 +59,19 @@ void follow_system_title_bar(SDL_Window*) {}
 
 }  // namespace
 
+void keep_screen_on(bool on) {
+#if defined(__ANDROID__)
+    if (on == (SDL_IsScreenSaverEnabled() == SDL_FALSE)) return;
+    if (on) {
+        SDL_DisableScreenSaver();
+    } else {
+        SDL_EnableScreenSaver();
+    }
+#else
+    (void)on;
+#endif
+}
+
 Window::Window(const std::string& title, int logical_w, int logical_h, int initial_w, int initial_h,
                WindowMode mode)
     : logical_w_(logical_w), logical_h_(logical_h), mode_(mode) {
@@ -69,6 +82,13 @@ Window::Window(const std::string& title, int logical_w, int logical_h, int initi
     }
 
     uint32_t flags = SDL_WINDOW_RESIZABLE;
+#if defined(__ANDROID__)
+    // A phone has no windows: every screen, the first one included, is immersive (SDL hides the
+    // status and navigation bars, sticky, for a fullscreen window), and Back comes to the game
+    // as a key instead of closing the activity.
+    mode_ = mode = WindowMode::Fullscreen;
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+#endif
     if (mode == WindowMode::Borderless) flags |= SDL_WINDOW_BORDERLESS;
     if (mode == WindowMode::Fullscreen) flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
 

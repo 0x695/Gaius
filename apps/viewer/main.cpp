@@ -3409,6 +3409,30 @@ int main(int argc, char** argv) {
                     continue;
                 }
 
+                // Android's Back acts as the right button where there is something to leave or a tool to put
+                // away, and opens (or leaves) Settings where there is not.
+                if (cmd->back) {
+                    bool leaves = false;
+                    if (save_mode) {
+                        switch (screen) {
+                            case Screen::News:
+                            case Screen::Choice:
+                            case Screen::Tutorial:
+                            case Screen::Files:
+                            case Screen::Maps:
+                            case Screen::ForumHall:
+                            case Screen::EmpireMap: leaves = true; break;
+                            case Screen::Forum: leaves = original_forum_screen(); break;
+                            case Screen::Notice: leaves = have_interface_art && !hints_notice(); break;
+                            case Screen::City: leaves = tool_armed; break;
+                            case Screen::Province: leaves = province_armed || order_cohort >= 0 || patrol_x >= 0; break;
+                            default: break;
+                        }
+                        if (pause_until_click) leaves = true;
+                    }
+                    if (!leaves) cmd->type = platform::CommandType::Menu;
+                }
+
                 switch (cmd->type) {
                     case platform::CommandType::TextKey:
                         if (save_mode && screen == Screen::NameEntry) {
@@ -3987,6 +4011,7 @@ int main(int argc, char** argv) {
             // Options screen does (on a phone an autosave and a year's turn once went by while the player was saving).
             const bool menu_open = screen == Screen::Settings || screen == Screen::Files || screen == Screen::NameEntry;
             if (menu_open) last_step_ms = SDL_GetTicks();  // no catching up when it closes
+            platform::keep_screen_on(time_running && !menu_open);  // a phone may sleep while time is stopped
             if (control.on() && (!time_running || menu_open)) control.budget = 0;  // the game stopped time
             if (time_running && !menu_open) {
                 const Uint32 now = SDL_GetTicks();
@@ -4784,6 +4809,11 @@ int main(int argc, char** argv) {
             platform::web::tick();  // the browser build: write the player's files and saves back now and then
             // Stopped because the player is away: no need to draw at the display's rate.
             if (focus_paused && screenshot_path.empty()) SDL_Delay(30);
+#if defined(__ANDROID__)
+            // Nobody touching the screen for a second: half the frames are plenty (the game steps by the clock,
+            // the original's own frames are 66 ms), and the battery lasts longer.
+            if (platform::ms_since_input() > 1000) SDL_Delay(16);
+#endif
             // The Settings screen's frame rate: vsync, or a cap (SDL_Delay).
             if (settings.frame_cap > 0 && screenshot_path.empty()) {
                 const Uint32 target = 1000 / static_cast<Uint32>(settings.frame_cap);

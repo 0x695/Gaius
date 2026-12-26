@@ -4,7 +4,10 @@ The whole game for Android phones and tablets: the same `apps/viewer/main.cpp`
 and libraries as the desktop build, compiled as SDL's `libmain.so` by the
 repository's own CMake project (`GAIUS_GAME_LIBRARY`, see
 `app/jni/src/CMakeLists.txt`). Package `org.gaius.game`, ABIs `arm64-v8a`
-(devices) and `x86_64` (the emulator), landscape, fullscreen.
+(devices) and `x86_64` (the emulator), landscape both ways, immersive fullscreen
+kept clear of a display cutout. The screen stays on while time runs; when time is
+stopped or a menu is open the phone may sleep. A home button or a call writes the
+away save and pauses.
 
 ## Playing
 
@@ -36,7 +39,7 @@ A touch screen gets a one-time page on the controls:
 | **Undo** (appears after a built drag) | Takes the drag back and refunds it, as the original's right button during a drag |
 | Two fingers drag / pinch | Scroll / zoom |
 | Two finger tap | Back (the right mouse button) |
-| Back button | Settings; again, leaves them |
+| Back button | Leaves a page or puts the tool away, as a two-finger tap; with nothing to leave, Settings (and Back leaves them again) |
 
 Settings (speed, sound, load, save, language, controls) are the same screen as
 on the desktop, with a Back button on every tab. The toolbar is the original's
@@ -110,7 +113,7 @@ android/
   app/jni/SDL/          fetched by fetch_sdl2.ps1, gitignored -- SDL2 source, built from source
   app/jni/CMakeLists.txt        SDL's jni CMakeLists (from the SDL2 android-project template, unmodified)
   app/jni/src/CMakeLists.txt    Gaius: adds the repository's CMake project with GAIUS_GAME_LIBRARY
-  app/src/main/java/org/libsdl/app/   SDL2's Java glue, verbatim from the template
+  app/src/main/java/org/libsdl/app/   SDL2's Java glue from the template (one marked change)
   app/src/main/java/org/gaius/game/GaiusActivity.java   the activity: libraries, the folder import
   app/src/main/AndroidManifest.xml    edited: GaiusActivity, landscape
 ```
@@ -124,7 +127,8 @@ The launcher icon is Gaius's own (`packaging/icon/make_icon.py` writes the five 
 
 ## Third-party licensing
 
-Everything under `app/src/main/java/org/libsdl/app/`, `app/jni/CMakeLists.txt`,
+Everything under `app/src/main/java/org/libsdl/app/` (one change, marked "Gaius"
+in `SDLActivity.java`: the display cutout mode), `app/jni/CMakeLists.txt`,
 `app/jni/Android.mk`, `app/jni/Application.mk`, `gradlew`, `gradlew.bat` and
 `gradle/` originates from **SDL2**, distributed under the **zlib license** —
 Copyright (C) 1997-2024 Sam Lantinga. That license permits redistribution in

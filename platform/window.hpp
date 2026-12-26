@@ -27,6 +27,10 @@ enum class WindowMode {
     Fullscreen,
 };
 
+// A phone's screen stays on while this says so (Android; elsewhere it does nothing). SDL keeps it on
+// from the start; the viewer lets it go while time is stopped.
+void keep_screen_on(bool on);
+
 class Window {
 public:
     // logical_w/logical_h define the fixed coordinate space all drawing
