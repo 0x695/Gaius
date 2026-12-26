@@ -7,6 +7,10 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 ## [Unreleased]
 
 ### Added
+- **Android is released again**: an APK for phones and tablets (arm64-v8a and x86_64) in each release.
+- On Android, Back puts the tool away or leaves the page, as the right mouse button does, and opens Settings when there is nothing to leave; it also calls off the name dialog.
+- On Android the screen stays on only while time runs, the picture stays clear of a notch or punch hole, both landscape ways work, and the game draws at half the rate while nobody is touching it.
+- The Android debug APK's native code is optimised.
 - Touch screens (Android, the web on a phone): buttons beside the picture for back / put away, pause, game speed, settings, help and undo; a held finger shows a button's help or names what is on the map; a tap on a message goes to its place; finger-sized allowances on pages, menus and the original's buttons; a pinch ends on a whole zoom. `gaius_viewer --touch` tries it on a desktop.
 - With Workshop in hand, the label by the pointer says how many workshops of those goods the city already has ("Workshop - Wheat (1 made)"), before another is built.
 - The first tents to fold on poor land bring the remedy once: a tutorial page, or without the tutorial a line ("Poor land - add work, Forum or Baths").

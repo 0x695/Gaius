@@ -182,7 +182,8 @@ inline std::string run_setup_screen(ui::Settings& settings, const std::string& s
             window.physical_size(&pw, &ph);
             const auto cmd = platform::translate_event(event, pw, ph);
             if (!cmd) continue;
-            if (cmd->type == platform::CommandType::Quit) return std::string();
+            // Back on the first screen there is: there is nothing behind it, so it leaves.
+            if (cmd->type == platform::CommandType::Quit || cmd->back) return std::string();
             int lx = 0, ly = 0;
             if (cmd->type == platform::CommandType::Hover) {
                 hovered = window.window_to_logical(cmd->x, cmd->y, &lx, &ly) ? ui::hit_test(page, lay, lx, ly) : -1;

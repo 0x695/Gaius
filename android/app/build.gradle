@@ -44,6 +44,15 @@ android {
         }
     }
     buildTypes {
+        // The debug APK is what is played and tested before there is a signing key: the native
+        // code is optimised in it too (-O2), or the game runs unoptimised.
+        debug {
+            externalNativeBuild {
+                cmake {
+                    arguments "-DCMAKE_BUILD_TYPE=RelWithDebInfo"
+                }
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'

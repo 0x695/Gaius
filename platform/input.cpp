@@ -13,6 +13,7 @@ namespace {
 constexpr float kStickDeadzone = 0.20f;
 constexpr float kTriggerDeadzone = 0.10f;
 bool g_text_entry = false;
+Uint32 g_last_input_ms = 0;
 
 std::optional<Command> text_key(TextKey key) {
     Command c{CommandType::TextKey};
@@ -290,7 +291,11 @@ bool gamepad_button_down(int button) {
     return false;
 }
 
+unsigned ms_since_input() { return SDL_GetTicks() - g_last_input_ms; }
+
 std::optional<Command> translate_event(const SDL_Event& event, int physical_w, int physical_h) {
+    // SDL's input events: keyboard 0x300, mouse 0x400, joystick 0x600, controller 0x650, touch 0x700.
+    if (event.type >= SDL_KEYDOWN && event.type < SDL_CLIPBOARDUPDATE) g_last_input_ms = SDL_GetTicks();
     switch (event.type) {
         case SDL_QUIT:
             return Command{CommandType::Quit};
@@ -323,6 +328,7 @@ std::optional<Command> translate_event(const SDL_Event& event, int physical_w, i
             }
             if (g_text_entry) {
                 switch (sym) {
+                    case SDLK_AC_BACK:  // Android's Back, keyboard or no keyboard
                     case SDLK_ESCAPE: return text_key(TextKey::Escape);
                     case SDLK_RETURN:
                     case SDLK_KP_ENTER: return text_key(TextKey::Enter);
@@ -333,7 +339,12 @@ std::optional<Command> translate_event(const SDL_Event& event, int physical_w, i
                     default: return std::nullopt;
                 }
             }
-            if (sym == SDLK_AC_BACK) return Command{CommandType::Menu};  // Android's Back
+            if (sym == SDLK_AC_BACK) {  // Android's Back: the right button, without a place
+                Command c{CommandType::Secondary};
+                c.x = c.y = -1;
+                c.back = true;
+                return c;
+            }
             if (sym == SDLK_F8) return Command{CommandType::CycleLayer};
             if (sym == SDLK_RETURN || sym == SDLK_KP_ENTER) {
                 // The manual: the Enter key acts as the right button.

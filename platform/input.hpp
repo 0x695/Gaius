@@ -109,6 +109,9 @@ struct Command {
     char ch = 0;                            // for TextKey::Character: printable ASCII
     CommandType rebound = CommandType::Quit;  // for Rebound
     bool from_gamepad = false;
+    // Android's Back button (or gesture): a Secondary with no place (x, y = -1). Where there is
+    // nothing to leave, the viewer opens Settings instead (viewer's back_leaves_something).
+    bool back = false;
     // Touch (Phase 9). SDL also reports touches as mouse events; those are
     // ignored, and the fingers make these instead:
     //   a tap                  Select where it lifted
@@ -208,5 +211,9 @@ bool text_entry();
 // Pass the window's current physical size; if omitted (<=0), finger
 // events are dropped rather than reported with wrong coordinates.
 std::optional<Command> translate_event(const SDL_Event& event, int physical_w = 0, int physical_h = 0);
+
+// Milliseconds since the player last touched anything translate_event saw (keys, mouse, fingers,
+// gamepad buttons): a phone draws at a lower rate while nobody is doing anything.
+unsigned ms_since_input();
 
 }  // namespace gaius::platform
