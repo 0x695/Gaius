@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-playable-d4a537?style=flat-square" alt="status: playable">
+  <a href="https://github.com/0x695/Gaius/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/release-1.0.0-d4a537?style=flat-square" alt="release 1.0.0"></a>
   <img src="https://img.shields.io/badge/platforms-Browser%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20Android-8b1a1a?style=flat-square" alt="platforms: browser, Windows, Linux, Android">
   <img src="https://img.shields.io/badge/code-GPL--3.0--or--later-d4a537?style=flat-square" alt="code: GPL-3.0-or-later">
 </p>
@@ -24,29 +24,43 @@ Gaius is an open-source reimplementation of **Caesar** (Impressions Games, 1992,
 
 - A whole career: build cities, fight off barbarians, get promoted to Caesar
 - The original's look and sound, with saves it can still read
-- In your browser, on Windows, on Linux or on an Android phone; mouse, keyboard, gamepad or touch
+- A tutorial through the first rank, and messages that say why something was refused or lost
+- In your browser, on Windows, on Linux (and the Steam Deck) or on an Android phone; mouse, keyboard, gamepad or touch
+
+## Download
+
+Version **1.0.0** ([release notes](https://github.com/0x695/Gaius/releases/tag/v1.0.0)):
+
+| Platform | File | Notes |
+|---|---|---|
+| Browser | [Play now](https://0x695.github.io/Gaius/) | nothing to install; your saves stay in the browser |
+| Windows | [gaius-1.0.0-windows-x64.exe](https://github.com/0x695/Gaius/releases/download/v1.0.0/gaius-1.0.0-windows-x64.exe) | one file; also [in a zip](https://github.com/0x695/Gaius/releases/download/v1.0.0/gaius-1.0.0-windows-x64.zip) with the readme |
+| Linux | [gaius-1.0.0-linux-x86_64.tar.gz](https://github.com/0x695/Gaius/releases/download/v1.0.0/gaius-1.0.0-linux-x86_64.tar.gz) | needs SDL 2; Steam Deck notes inside |
+| Android | [gaius-1.0.0-android-debug.apk](https://github.com/0x695/Gaius/releases/download/v1.0.0/gaius-1.0.0-android-debug.apk) | phones and tablets, arm64 and x86_64 |
+
+**The game's files:** Gaius plays the **US** release of Caesar. In the GOG edition that is the `US` folder inside the game's folder; Gaius finds it on its own on Windows, and asks for it (a folder or a zip) in the browser and on Android.
+
+**First start:** the Windows exe is not signed, so SmartScreen may ask you to confirm (*More info* > *Run anyway*). The Android APK is installed by hand and Play Protect may warn; before installing a newer APK, export your saves (Settings > Files > *Export saves*), since it may have to replace the old one.
 
 ## Status
 
-✅ done · 🟡 partly · ⬜ not yet · ⏸️ paused
+✅ done · 🟡 partly
 
 | | Feature | Notes |
 |:---:|---|---|
 | ✅ | Whole game | city, province, Forum, battles, promotion to Caesar |
 | ✅ | Rules | checked against real saves |
-| ✅ | Look and sound | the original's screens, music and effects |
-| ✅ | Saving | reads and writes the original's `.SAV` files |
-| 🟡 | Screen accuracy | province view and message box still to compare |
-| 🟡 | Android | an APK (arm64 and x86_64), tested on the emulator, not yet on many phones |
-| 🟡 | Linux, Steam Deck | a tarball that needs SDL 2 (Steam Deck notes inside); built and tested in CI, little played by hand |
-| ⬜ | Tower command | |
-| ⬜ | Original start screen | |
+| ✅ | Look and sound | the original's screens, start screen, opening, music and effects, compared with captures of the original |
+| ✅ | Saving | reads and writes the original's `.SAV` files; autosaves, quicksave, named slots |
+| ✅ | Browser, Windows | played by people and by scripted players |
+| 🟡 | Android | touch controls with on-screen buttons; tested on the emulator, not yet on many phones |
+| 🟡 | Linux, Steam Deck | built and tested in CI, little played by hand |
 
 ## Controls
 
-**Scroll** arrows · **Build** left click · **Toolbar / cancel** right click · **Zoom** wheel · **Settings** Esc
+**Scroll** arrows · **Build** left click · **Toolbar / cancel** right click · **Zoom** wheel · **Help** H · **Pause** Space · **Settings** Esc
 
-A gamepad and, on Android, touch work too: see [all controls](docs/GUIDE.md#controls).
+The original's keys work too (F1 the Empire, F2 province, F3 city, F Forum, R ratings, S Tribune). On a touch screen, tap to preview and tap again to build, hold a finger for help, and use the buttons beside the picture for back, pause, speed and settings. A gamepad works too: see [all controls](docs/GUIDE.md#controls).
 
 ## Run it yourself
 
