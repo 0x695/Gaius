@@ -6,9 +6,9 @@ section below that carries its number (`scripts/release_notes.py`). How a releas
 
 ## [Unreleased]
 
-## [0.9.0] - 2026-12-28
+## [1.0.0] - 2026-12-28
 
-The first public beta: Gaius plays a whole career of Caesar, from the start screen to Caesar or dismissal, on Windows, Linux, Android and in a browser. It needs your own copy of the game; none is included.
+The first release: Gaius plays a whole career of Caesar, from the start screen to Caesar or dismissal, on Windows, Linux, Android and in a browser. It needs your own copy of the game; none is included.
 
 ### The game
 - A new career from the start screen (funding, difficulty, the governor's name), then the city: roads, water, housing that grows and merges, services, industry, markets, temples, the Forum, walkers, fire, collapse and the barbarians' raids.
