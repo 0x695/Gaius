@@ -25,29 +25,7 @@ on:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
-      linux:
-    needs: check
-    runs-on: ubuntu-22.04
-    env:
-      VERSION: ${{ needs.check.outputs.version }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Dependencies
-        run: sudo apt-get update && sudo apt-get install -y cmake g++ libsdl2-dev
-      - name: Build
-        run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build -j "$(nproc)"
-      - name: Test
-        run: ./build/gaius_tests
-      - name: Package
-        run: packaging/linux/make_tarball.sh build "gaius-$VERSION-linux-x86_64"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-linux
-          path: gaius-*-linux-x86_64.tar.gz
-
-  publish:
+      publish:
         description: "Create or update the GitHub release for the VERSION.txt file (off: a dry run, artifacts only)"
         type: boolean
         default: false
@@ -244,6 +222,28 @@ jobs:
         with:
           name: release-android
           path: dist/*
+
+  linux:
+    needs: check
+    runs-on: ubuntu-22.04
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ libsdl2-dev
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j "$(nproc)"
+      - name: Test
+        run: ./build/gaius_tests
+      - name: Package
+        run: packaging/linux/make_tarball.sh build "gaius-$VERSION-linux-x86_64"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: gaius-*-linux-x86_64.tar.gz
 
   publish:
     needs: [check, linux, windows, web, android]
