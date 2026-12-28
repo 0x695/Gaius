@@ -15,11 +15,9 @@
 # language files are inside, so nothing else is needed) and in the zip with the readme and the licences.
 #
 # Android is signed when the repository has the secrets GAIUS_KEYSTORE_BASE64, GAIUS_KEYSTORE_PASSWORD, GAIUS_KEY_ALIAS and
-# GAIUS_KEY_PASSWORD; without them the job builds a debug-signed APK (installable for testing) instead. The Android job may
-# fail without stopping the release: its files are simply missing from it.
+# GAIUS_KEY_PASSWORD; without them the job builds a debug-signed APK (installable for testing) instead.
 #
-# Windows, the browser and Android are the supported releases. The Linux and Steam Deck builds are paused: their code
-# stays in the repository (packaging/linux) and the build workflow still compiles and tests Linux.
+# Windows, Linux (a tarball that needs SDL 2; the Steam Deck notes are inside), Android and the browser are the releases.
 name: release
 
 on:
@@ -27,7 +25,29 @@ on:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
-      publish:
+      linux:
+    needs: check
+    runs-on: ubuntu-22.04
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ libsdl2-dev
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j "$(nproc)"
+      - name: Test
+        run: ./build/gaius_tests
+      - name: Package
+        run: packaging/linux/make_tarball.sh build "gaius-$VERSION-linux-x86_64"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: gaius-*-linux-x86_64.tar.gz
+
+  publish:
         description: "Create or update the GitHub release for the VERSION.txt file (off: a dry run, artifacts only)"
         type: boolean
         default: false
@@ -180,7 +200,6 @@ jobs:
   android:
     needs: check
     runs-on: ubuntu-22.04
-    continue-on-error: true
     env:
       VERSION: ${{ needs.check.outputs.version }}
       GAIUS_KEYSTORE_PASSWORD: ${{ secrets.GAIUS_KEYSTORE_PASSWORD }}
@@ -227,8 +246,8 @@ jobs:
           path: dist/*
 
   publish:
-    needs: [check, windows, web, android]
-    if: ${{ !cancelled() && needs.check.result == 'success' && needs.windows.result == 'success' && needs.web.result == 'success' && (startsWith(github.ref, 'refs/tags/v') || inputs.publish) }}
+    needs: [check, linux, windows, web, android]
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success' && needs.web.result == 'success' && needs.android.result == 'success' && (startsWith(github.ref, 'refs/tags/v') || inputs.publish) }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -256,7 +275,7 @@ jobs:
           {
             echo
             echo "---"
-            echo "**Downloads:** Windows (one exe, nothing to install; also in a zip with the readme), Android, and a zip of the web page to host yourself. Or play in the browser: $page"
+            echo "**Downloads:** Windows (one exe, nothing to install; also in a zip with the readme), Linux (needs SDL 2; the Steam Deck notes are inside), Android, and a zip of the web page to host yourself. Or play in the browser: $page"
             echo
             echo "You need your own copy of Caesar (1992); none is included. SHA-256 checksums are in \`SHA256SUMS\`."
           } >> notes.md

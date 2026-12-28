@@ -11,7 +11,7 @@ A release is a commit tagged `v<version>`. Pushing the tag runs `.github/workflo
 | `gaius-<version>-android.apk` and `.aab` | `android` job | signed, if the repository has the keystore secrets (below); otherwise `gaius-<version>-android-debug.apk`, debug-signed and installable for testing. This job may fail without stopping the release. |
 | `SHA256SUMS` | `publish` job | checksums of everything above. |
 
-Windows, the browser and Android are the supported releases (Android was paused from 2026-12-12 to 2026-12-26). The Linux tarball is paused: its job was taken out of the workflow, and `packaging/linux/make_tarball.sh` is kept for when it comes back.
+Windows, Linux, Android and the browser are the releases (Android and Linux were paused from 2026-12-12 to 2026-12-26 and 2026-12-28). All four jobs must pass for the release to be published.
 
 The release notes are the section of [`CHANGELOG.md`](../CHANGELOG.md) that carries the version, followed by a short list of downloads. A `0.x` version is published as a pre-release.
 
